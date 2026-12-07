@@ -1,0 +1,3032 @@
+import * as THREE from "three";
+import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { TransformControls } from "three/examples/jsm/controls/TransformControls.js";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { sampleTrack } from "./AnimationPlayer";
+import { PhysicsSystem } from "./PhysicsSystem";
+import { generateTexture, type GeneratorKind } from "./textures";
+import { downloadProject, readProjectFile, saveProjectData } from "./persist";
+import {
+  clone,
+  DEFAULT_BODY,
+  DEFAULT_CAMERA,
+  DEFAULT_LIGHT,
+  DEFAULT_MATERIAL,
+  DEFAULT_PARTICLES,
+  DEFAULT_SHADER_FRAGMENT,
+  DEFAULT_SHADER_VERTEX,
+  DEFAULT_SPRITE,
+  uid,
+  type AnimationClip,
+  type AssetCollection,
+  type AssetKind,
+  type AssetSelection,
+  type AudioComponent,
+  type BodyComponent,
+  type CameraComponent,
+  type EditorSelection,
+  type EngineCallbacks,
+  type LightComponent,
+  type LightKind,
+  type LogEntry,
+  type MaterialAsset,
+  type MeshComponent,
+  type NodeData,
+  type NodeType,
+  type ParticleComponent,
+  type PhysicsInfo,
+  type PrimitiveKind,
+  type ProjectData,
+  type RenderSettings,
+  type SceneData,
+  type SceneSettings,
+  type ScriptApi,
+  type ScriptAsset,
+  type ShaderAsset,
+  type SpriteComponent,
+  type Stats,
+  type TextureAsset,
+  type TrackProperty,
+  type TreeNode,
+  type Workspace,
+} from "./types";
+
+export type ToolMode = "select" | "translate" | "rotate" | "scale";
+
+interface NodeRecord {
+  data: NodeData;
+  object: THREE.Object3D;
+  material: THREE.Material | null;
+  helper: THREE.Object3D | null;
+  audio?: THREE.Audio;
+}
+
+interface ScriptInstance {
+  nodeId: string;
+  assetId: string;
+  start?: (api: ScriptApi) => void;
+  update?: (api: ScriptApi, delta: number) => void;
+  api: ScriptApi;
+}
+
+interface ParticleState {
+  points: THREE.Points;
+  positions: Float32Array;
+  velocities: Float32Array;
+  life: Float32Array;
+  count: number;
+  source: ParticleComponent;
+}
+
+interface TextureEntry {
+  texture: THREE.Texture;
+  signature: string;
+}
+
+const DEG = Math.PI / 180;
+const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
+
+export class GameEngine {
+  readonly canvas: HTMLCanvasElement;
+  private callbacks: EngineCallbacks;
+  private project: ProjectData;
+  private activeSceneId: string;
+
+  private renderer: THREE.WebGLRenderer;
+  private scene3D = new THREE.Scene();
+  private scene2D = new THREE.Scene();
+  private editor3D: THREE.PerspectiveCamera;
+  private editor2D: THREE.OrthographicCamera;
+  private controls3D: OrbitControls;
+  private controls2D: OrbitControls;
+  private transform: TransformControls;
+  private transformHelper: THREE.Object3D;
+  private rootGroup: THREE.Group | null = null;
+  private records = new Map<string, NodeRecord>();
+  private sceneAmbient: THREE.AmbientLight | null = null;
+  private grid3D: THREE.GridHelper;
+  private grid2D: THREE.LineSegments;
+  private audioListener: THREE.AudioListener;
+
+  private selectedNodeId: string | null = null;
+  private selectedAsset: AssetSelection | null = null;
+  private tool: ToolMode = "select";
+  private space: "world" | "local" = "world";
+  private snapEnabled = false;
+  private snapStep = 0.5;
+  private wireframeOverlay = false;
+
+  private playing = false;
+  private paused = false;
+  private playTime = 0;
+  private physics: PhysicsSystem | null = null;
+  private scriptInstances: ScriptInstance[] = [];
+  private inputs = new Set<string>();
+  private pressed = new Set<string>();
+  private audioObjects: THREE.Audio[] = [];
+  private particleStates = new Map<string, ParticleState>();
+  private shaderMaterials = new Set<THREE.ShaderMaterial>();
+  private textureCache = new Map<string, TextureEntry>();
+  private geometryCache = new Map<string, THREE.BufferGeometry>();
+  private toonGradient: THREE.DataTexture;
+
+  private history: Array<{ nodes: NodeData[]; clips: AnimationClip[]; assets: AssetCollection }> = [];
+  private redoStack: Array<{ nodes: NodeData[]; clips: AnimationClip[]; assets: AssetCollection }> = [];
+  private lastEditAt = 0;
+
+  private previewClipId: string | null = null;
+  private previewTime = 0;
+  private previewPlaying = false;
+
+  private raf = 0;
+  private lastFrame = performance.now();
+  private lastStats = performance.now();
+  private frames = 0;
+  private elapsed = 0;
+  private cpu = 0;
+  private logs: LogEntry[] = [];
+  private logId = 1;
+  private saveTimer: number | undefined;
+  private disposed = false;
+  private pointerDown = { x: 0, y: 0 };
+  private raycaster = new THREE.Raycaster();
+  private pointer = new THREE.Vector2();
+  private resizeObserver: ResizeObserver;
+  private onKeyDown: (event: KeyboardEvent) => void;
+  private onKeyUp: (event: KeyboardEvent) => void;
+  private onWindowResize: () => void;
+
+  constructor(
+    canvas: HTMLCanvasElement,
+    callbacks: EngineCallbacks,
+    project: ProjectData,
+    private storageKey = "current",
+  ) {
+    this.canvas = canvas;
+    this.callbacks = callbacks;
+    this.project = project;
+    this.activeSceneId = project.activeSceneId;
+
+    this.renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      powerPreference: "high-performance",
+      alpha: false,
+    });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.setPixelRatio(project.render.pixelRatio);
+    this.applyRenderSettings(project.render);
+
+    this.editor3D = new THREE.PerspectiveCamera(48, 1, 0.1, 4000);
+    this.editor3D.position.set(5.5, 9, 30);
+    this.editor3D.lookAt(5.5, 3.5, -4);
+    this.editor2D = new THREE.OrthographicCamera(-10, 10, 7.5, -7.5, 0.1, 200);
+    this.editor2D.position.set(0, 0, 20);
+    this.editor2D.lookAt(0, 0, 0);
+
+    this.controls3D = new OrbitControls(this.editor3D, canvas);
+    this.controls3D.target.set(5.5, 4, 0);
+    this.controls3D.enableDamping = true;
+    this.controls3D.dampingFactor = 0.08;
+    this.controls3D.minDistance = 1;
+    this.controls3D.maxDistance = 200;
+    this.controls3D.enabled = true;
+
+    this.controls2D = new OrbitControls(this.editor2D, canvas);
+    this.controls2D.target.set(0, 0, 0);
+    this.controls2D.enableRotate = false;
+    this.controls2D.screenSpacePanning = true;
+    this.controls2D.enableDamping = true;
+    this.controls2D.dampingFactor = 0.08;
+    this.controls2D.minZoom = 0.15;
+    this.controls2D.maxZoom = 8;
+    this.controls2D.mouseButtons = {
+      LEFT: THREE.MOUSE.PAN,
+      MIDDLE: THREE.MOUSE.DOLLY,
+      RIGHT: THREE.MOUSE.PAN,
+    };
+    this.controls2D.enabled = false;
+
+    this.transform = new TransformControls(this.editor3D, canvas);
+    this.transform.setSize(0.85);
+    this.transformHelper = this.transform.getHelper();
+    this.transform.addEventListener("dragging-changed", (event: { value: unknown }) => {
+      const dragging = Boolean(event.value);
+      this.controls3D.enabled = !dragging && this.getWorkspace() === "3d";
+      this.controls2D.enabled = !dragging && this.getWorkspace() === "2d";
+      if (dragging) this.pushHistory();
+    });
+    this.transform.addEventListener("objectChange", () => this.syncSelectedTransform());
+    this.transform.addEventListener("mouseUp", () => this.queueSave());
+
+    this.toonGradient = this.createGradientMap();
+
+    this.grid3D = new THREE.GridHelper(40, 40, 0x2f81f7, 0x23232c);
+    const gridMaterial = this.grid3D.material as THREE.Material;
+    gridMaterial.transparent = true;
+    gridMaterial.opacity = 0.45;
+    this.grid3D.position.y = 0.02;
+    this.scene3D.add(this.grid3D);
+
+    this.grid2D = this.create2DGrid(24, 24);
+    this.grid2D.position.z = -25;
+    this.scene2D.add(this.grid2D);
+
+    this.audioListener = new THREE.AudioListener();
+    this.scene3D.add(this.audioListener);
+
+    this.onKeyDown = (event) => this.handleKeyDown(event);
+    this.onKeyUp = (event) => this.inputs.delete(event.code);
+    window.addEventListener("keydown", this.onKeyDown);
+    window.addEventListener("keyup", this.onKeyUp);
+    this.onWindowResize = () => this.resize();
+    window.addEventListener("resize", this.onWindowResize);
+    this.resizeObserver = new ResizeObserver(() => this.resize());
+    this.resizeObserver.observe(canvas.parentElement ?? canvas);
+
+    this.setActiveScene(this.activeSceneId, true);
+    this.bindPointerEvents();
+    this.resize();
+    this.startLoop();
+    requestAnimationFrame(() => this.callbacks.onReady?.());
+  }
+
+  // ---------------------------------------------------------------- setup
+
+  private createGradientMap(): THREE.DataTexture {
+    const data = new Uint8Array([72, 150, 215, 255]);
+    const texture = new THREE.DataTexture(data, 4, 1, THREE.RedFormat);
+    texture.minFilter = THREE.NearestFilter;
+    texture.magFilter = THREE.NearestFilter;
+    texture.generateMipmaps = false;
+    texture.needsUpdate = true;
+    return texture;
+  }
+
+  private create2DGrid(size: number, divisions: number): THREE.LineSegments {
+    const half = size / 2;
+    const step = size / Math.max(1, divisions);
+    const points: number[] = [];
+    for (let i = 0; i <= divisions; i += 1) {
+      const pos = -half + i * step;
+      points.push(-half, pos, 0, half, pos, 0);
+      points.push(pos, -half, 0, pos, half, 0);
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.Float32BufferAttribute(points, 3));
+    const material = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.09 });
+    return new THREE.LineSegments(geometry, material);
+  }
+
+  private applyRenderSettings(settings: RenderSettings): void {
+    const toneMapping =
+      settings.toneMapping === "aces"
+        ? THREE.ACESFilmicToneMapping
+        : settings.toneMapping === "reinhard"
+          ? THREE.ReinhardToneMapping
+          : settings.toneMapping === "neutral"
+            ? THREE.NeutralToneMapping
+            : THREE.NoToneMapping;
+    this.renderer.toneMapping = toneMapping;
+    this.renderer.toneMappingExposure = settings.exposure;
+    this.renderer.shadowMap.type = this.shadowType(settings.shadowType);
+    this.renderer.setPixelRatio(settings.pixelRatio);
+  }
+
+  private shadowType(type: RenderSettings["shadowType"]): THREE.ShadowMapType {
+    if (type === "basic") return THREE.BasicShadowMap;
+    if (type === "vsm") return THREE.VSMShadowMap;
+    return THREE.PCFShadowMap;
+  }
+
+  private get activeScene(): SceneData {
+    return (
+      this.project.scenes.find((scene) => scene.id === this.activeSceneId) ??
+      this.project.scenes[0]
+    );
+  }
+
+  private get scene(): THREE.Scene {
+    return this.getWorkspace() === "2d" ? this.scene2D : this.scene3D;
+  }
+
+  private get editorCamera(): THREE.PerspectiveCamera | THREE.OrthographicCamera {
+    return this.getWorkspace() === "2d" ? this.editor2D : this.editor3D;
+  }
+
+  private setActiveScene(id: string, initial = false): void {
+    const scene = this.project.scenes.find((item) => item.id === id);
+    if (!scene) return;
+    if (this.playing) this.stop();
+    this.activeSceneId = scene.id;
+    this.project.activeSceneId = scene.id;
+    this.selectedNodeId = null;
+    this.selectedAsset = null;
+    this.history = [];
+    this.redoStack = [];
+    this.previewClipId = scene.clips[0]?.id ?? null;
+    this.previewTime = 0;
+    this.previewPlaying = false;
+
+    this.scene3D.remove(this.transformHelper);
+    this.scene2D.remove(this.transformHelper);
+    this.scene.add(this.transformHelper);
+
+    const workspace = scene.workspace;
+    this.controls3D.enabled = workspace === "3d";
+    this.controls2D.enabled = workspace === "2d";
+    this.transform.camera = workspace === "2d" ? this.editor2D : this.editor3D;
+    this.applyToolAxes();
+
+    this.buildScene();
+    this.callbacks.onTree?.(this.getTree());
+    this.callbacks.onAssets?.(this.getAssets());
+    this.callbacks.onClips?.(clone(scene.clips));
+    this.callbacks.onSceneSettings?.(clone(scene.settings));
+    this.callbacks.onRenderSettings?.(clone(this.project.render));
+    this.callbacks.onSelection?.(null);
+    this.callbacks.onPlay?.(false);
+    this.resize();
+    if (!initial) {
+      this.log(`Cena ativa: ${scene.name}`, "info");
+      this.queueSave();
+    }
+  }
+
+  private buildScene(): void {
+    const scene = this.scene;
+    if (this.rootGroup) {
+      this.rootGroup.parent?.remove(this.rootGroup);
+      this.disposeObjectTree(this.rootGroup);
+      this.rootGroup = null;
+    }
+    this.records.forEach((record) => this.removeHelper(record));
+    this.records.clear();
+    this.particleStates.clear();
+    this.shaderMaterials.clear();
+    if (this.sceneAmbient) {
+      this.sceneAmbient.parent?.remove(this.sceneAmbient);
+      this.sceneAmbient = null;
+    }
+
+    const settings = this.activeScene.settings;
+    scene.background = new THREE.Color(settings.background);
+    scene.fog = settings.fogEnabled
+      ? new THREE.Fog(settings.fogColor, settings.fogNear, settings.fogFar)
+      : null;
+
+    this.sceneAmbient = new THREE.AmbientLight(settings.ambientColor, settings.ambientIntensity);
+    scene.add(this.sceneAmbient);
+
+    const root = new THREE.Group();
+    root.name = this.activeScene.name;
+    this.rootGroup = root;
+    scene.add(root);
+
+    const nodes = this.activeScene.nodes;
+    const rootData = nodes.find((node) => node.type === "root");
+    if (rootData) {
+      this.records.set(rootData.id, {
+        data: rootData,
+        object: root,
+        material: null,
+        helper: null,
+      });
+      root.userData.nodeId = rootData.id;
+      root.visible = rootData.visible;
+    }
+
+    for (const data of nodes) {
+      if (data.type === "root") continue;
+      const record = this.createRecord(data);
+      this.records.set(data.id, record);
+      const parentId = data.parentId && this.records.has(data.parentId) ? data.parentId : rootData?.id;
+      const parentObject = parentId ? this.records.get(parentId)?.object : root;
+      (parentObject ?? root).add(record.object);
+      record.object.userData.nodeId = data.id;
+      this.applyNodeTransform(record.object, data);
+      record.object.visible = data.visible;
+    }
+
+    this.grid3D.visible = settings.gridVisible && this.getWorkspace() === "3d";
+    this.grid3D.scale.setScalar(settings.gridSize / 40);
+    this.grid3D.position.y = 0.02;
+    this.grid2D.visible = settings.gridVisible && this.getWorkspace() === "2d";
+    this.grid2D.parent?.remove(this.grid2D);
+    this.scene.add(this.grid2D);
+    this.scene.add(this.audioListener);
+    this.rebuild2DGrid(settings.gridSize, settings.gridDivisions);
+
+    this.updateCameraProjections();
+    if (this.wireframeOverlay) this.applyWireframeOverlay();
+    const active = this.getActiveCameraNode();
+    if (!this.playing && this.activeScene.settings.cameraPreview && active) {
+      this.log("Prévia da câmera ativa", "info");
+    }
+    if (this.selectedNodeId && this.records.has(this.selectedNodeId)) {
+      this.selectNode(this.selectedNodeId, false);
+    }
+  }
+
+  private createRecord(data: NodeData): NodeRecord {
+    const record: NodeRecord = { data, object: new THREE.Group(), material: null, helper: null };
+    if (data.type === "group") {
+      record.object = new THREE.Group();
+      record.object.name = data.name;
+    } else if (data.type === "mesh") {
+      record.object = this.createMesh(data, record);
+    } else if (data.type === "sprite") {
+      record.object = this.createSprite(data, record);
+    } else if (data.type === "light") {
+      record.object = this.createLight(data);
+    } else if (data.type === "camera") {
+      record.object = this.createCamera(data);
+    } else if (data.type === "audio") {
+      record.object = new THREE.Group();
+      record.object.name = data.name;
+    } else if (data.type === "particles") {
+      record.object = this.createParticles(data);
+    }
+    record.object.name = data.name;
+    return record;
+  }
+
+  private createMesh(data: NodeData, record: NodeRecord): THREE.Object3D {
+    const component = data.mesh;
+    if (!component) return new THREE.Mesh();
+    const material = this.buildMaterial(component.materialId);
+    record.material = material;
+    if (component.primitive === "model") {
+      const group = new THREE.Group();
+      if (component.modelAssetId) {
+        this.loadModel(data.id, group, component.modelAssetId);
+      } else {
+        this.log(`Modelo não definido em ${data.name}`, "warn");
+      }
+      return group;
+    }
+    const geometry = this.geometryFor(component.primitive);
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.castShadow = component.castShadow;
+    mesh.receiveShadow = component.receiveShadow;
+    if (component.primitive !== "plane" && !material.transparent && !(material instanceof THREE.ShaderMaterial)) {
+      this.addOutline(mesh, geometry);
+    }
+    return mesh;
+  }
+
+  private addOutline(mesh: THREE.Mesh, geometry: THREE.BufferGeometry): void {
+    const material = new THREE.MeshBasicMaterial({ color: 0x090b10, side: THREE.BackSide });
+    const outline = new THREE.Mesh(geometry, material);
+    outline.scale.setScalar(1.035);
+    outline.castShadow = false;
+    outline.receiveShadow = false;
+    outline.userData.outline = true;
+    mesh.add(outline);
+  }
+
+  private createSprite(data: NodeData, record: NodeRecord): THREE.Object3D {
+    const component = data.sprite;
+    if (!component) return new THREE.Group();
+    const material = this.buildMaterial(component.materialId, true);
+    record.material = material;
+    const mesh = new THREE.Mesh(this.geometryFor("plane"), material);
+    mesh.scale.set(component.width, component.height, 1);
+    mesh.castShadow = component.castShadow;
+    mesh.receiveShadow = component.receiveShadow;
+    if (component.flipX || component.flipY) this.applyFlip(mesh, component);
+    const group = new THREE.Group();
+    group.add(mesh);
+    return group;
+  }
+
+  private createLight(data: NodeData): THREE.Object3D {
+    const component = data.light;
+    if (!component) return new THREE.Group();
+    const color = new THREE.Color(component.color);
+    if (component.kind === "ambient") return new THREE.AmbientLight(color, component.intensity);
+    if (component.kind === "point") {
+      const light = new THREE.PointLight(color, component.intensity, component.range, component.decay);
+      light.castShadow = component.castShadow;
+      this.applyShadowSettings(light, component);
+      return light;
+    }
+    if (component.kind === "spot") {
+      const light = new THREE.SpotLight(
+        color,
+        component.intensity,
+        component.range,
+        component.angle,
+        component.penumbra,
+        component.decay,
+      );
+      light.castShadow = component.castShadow;
+      this.applyShadowSettings(light, component);
+      const target = new THREE.Object3D();
+      target.position.set(0, 0, 0);
+      this.rootGroup?.add(target);
+      light.target = target;
+      return light;
+    }
+    const light = new THREE.DirectionalLight(color, component.intensity);
+    light.castShadow = component.castShadow;
+    this.applyShadowSettings(light, component);
+    const target = new THREE.Object3D();
+    target.position.set(0, 0, 0);
+    this.rootGroup?.add(target);
+    light.target = target;
+    return light;
+  }
+
+  private applyShadowSettings(light: THREE.Light, component: LightComponent): void {
+    const shadow = (light as THREE.DirectionalLight).shadow;
+    if (!shadow) return;
+    shadow.mapSize.set(component.shadowMapSize, component.shadowMapSize);
+    shadow.bias = component.shadowBias;
+    shadow.normalBias = component.shadowNormalBias;
+    shadow.radius = component.shadowRadius;
+    if (light instanceof THREE.DirectionalLight) {
+      const camera = shadow.camera;
+      camera.left = -30;
+      camera.right = 30;
+      camera.top = 30;
+      camera.bottom = -30;
+      camera.near = 0.5;
+      camera.far = 90;
+      camera.updateProjectionMatrix();
+    }
+    if (light instanceof THREE.SpotLight) {
+      shadow.camera.near = 0.5;
+      shadow.camera.far = Math.max(5, component.range * 2);
+      shadow.camera.updateProjectionMatrix();
+    }
+  }
+
+  private createCamera(data: NodeData): THREE.Object3D {
+    const component = data.camera ?? DEFAULT_CAMERA;
+    if (component.projection === "orthographic") {
+      const camera = new THREE.OrthographicCamera(
+        -component.orthoSize,
+        component.orthoSize,
+        component.orthoSize,
+        -component.orthoSize,
+        component.near,
+        component.far,
+      );
+      camera.userData.cameraComponent = true;
+      this.updateOrthoCamera(camera, component);
+      return camera;
+    }
+    return new THREE.PerspectiveCamera(
+      component.fov,
+      1,
+      Math.max(0.01, component.near),
+      Math.max(1, component.far),
+    );
+  }
+
+  private createParticles(data: NodeData): THREE.Object3D {
+    const component = data.particles ?? DEFAULT_PARTICLES;
+    const count = Math.max(1, Math.floor(component.count));
+    const positions = new Float32Array(count * 3);
+    const velocities = new Float32Array(count * 3);
+    const life = new Float32Array(count);
+    for (let i = 0; i < count; i += 1) {
+      positions[i * 3] = (Math.random() - 0.5) * component.spread;
+      positions[i * 3 + 1] = (Math.random() - 0.5) * component.spread;
+      positions[i * 3 + 2] = (Math.random() - 0.5) * component.spread;
+      velocities[i * 3] = (Math.random() - 0.5) * component.speed;
+      velocities[i * 3 + 1] = Math.random() * component.speed;
+      velocities[i * 3 + 2] = (Math.random() - 0.5) * component.speed;
+      life[i] = Math.random() * component.lifetime;
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    const material = new THREE.PointsMaterial({
+      color: component.color,
+      size: component.size,
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+    });
+    const points = new THREE.Points(geometry, material);
+    points.frustumCulled = false;
+    this.particleStates.set(data.id, {
+      points,
+      positions,
+      velocities,
+      life,
+      count,
+      source: component,
+    });
+    return points;
+  }
+
+  private geometryFor(primitive: PrimitiveKind): THREE.BufferGeometry {
+    const key = primitive as string;
+    const cached = this.geometryCache.get(key);
+    if (cached) return cached;
+    let geometry: THREE.BufferGeometry;
+    switch (primitive) {
+      case "sphere":
+        geometry = new THREE.SphereGeometry(1, 24, 18);
+        break;
+      case "plane":
+        geometry = new THREE.PlaneGeometry(1, 1);
+        break;
+      case "cylinder":
+        geometry = new THREE.CylinderGeometry(1, 1, 1, 24);
+        break;
+      case "cone":
+        geometry = new THREE.ConeGeometry(1, 1, 24);
+        break;
+      case "torus":
+        geometry = new THREE.TorusGeometry(0.5, 0.18, 12, 36);
+        break;
+      case "capsule":
+        geometry = new THREE.CapsuleGeometry(0.5, 1, 8, 16);
+        break;
+      case "octahedron":
+        geometry = new THREE.OctahedronGeometry(1, 0);
+        break;
+      default:
+        geometry = new THREE.BoxGeometry(1, 1, 1);
+    }
+    this.geometryCache.set(key, geometry);
+    return geometry;
+  }
+
+  private getMaterialAsset(id: string | null): MaterialAsset | null {
+    if (!id) return null;
+    return this.project.assets.materials.find((material) => material.id === id) ?? null;
+  }
+
+  private buildMaterial(id: string | null, doubleSide = false): THREE.Material {
+    const asset = this.getMaterialAsset(id);
+    if (!asset) {
+      const fallback = new THREE.MeshStandardMaterial({ color: "#b8b8c4", roughness: 0.8 });
+      fallback.userData.materialId = id;
+      return fallback;
+    }
+    const texture = asset.textureId ? this.getTexture(asset.textureId) : null;
+    const side =
+      asset.side === "double" || doubleSide
+        ? THREE.DoubleSide
+        : asset.side === "back"
+          ? THREE.BackSide
+          : THREE.FrontSide;
+    const common = {
+      color: new THREE.Color(asset.color),
+      transparent: asset.transparent || asset.opacity < 1,
+      opacity: asset.opacity,
+      wireframe: asset.wireframe,
+      side,
+      map: texture,
+      flatShading: asset.flatShading,
+    };
+
+    let material: THREE.Material;
+    if (asset.kind === "shader" && asset.shaderId) {
+      const shader = this.project.assets.shaders.find((item) => item.id === asset.shaderId);
+      material = shader ? this.buildShaderMaterial(shader, texture) : new THREE.MeshBasicMaterial(common);
+    } else if (asset.kind === "unlit") {
+      material = new THREE.MeshBasicMaterial(common);
+    } else if (asset.kind === "toon") {
+      material = new THREE.MeshToonMaterial({ ...common, gradientMap: this.toonGradient });
+    } else {
+      material = new THREE.MeshStandardMaterial({
+        ...common,
+        metalness: asset.metalness,
+        roughness: asset.roughness,
+        emissive: new THREE.Color(asset.emissive),
+        emissiveIntensity: asset.emissiveIntensity,
+      });
+    }
+    material.userData.materialId = asset.id;
+    return material;
+  }
+
+  private buildShaderMaterial(shader: ShaderAsset, texture: THREE.Texture | null): THREE.ShaderMaterial {
+    const uniforms: Record<string, THREE.IUniform> = {};
+    for (const uniform of shader.uniforms) {
+      if (uniform.type === "color") uniforms[uniform.name] = { value: new THREE.Color(String(uniform.value)) };
+      else if (uniform.type === "texture") {
+        const asset = this.project.assets.textures.find((item) => item.id === uniform.value);
+        uniforms[uniform.name] = { value: asset ? this.getTexture(asset.id) : texture };
+      } else uniforms[uniform.name] = { value: Number(uniform.value) };
+    }
+    if (!uniforms.uTime) uniforms.uTime = { value: 0 };
+    const material = new THREE.ShaderMaterial({
+      vertexShader: shader.vertex,
+      fragmentShader: shader.fragment,
+      uniforms,
+      transparent: true,
+      side: THREE.DoubleSide,
+    });
+    material.userData.shaderId = shader.id;
+    this.shaderMaterials.add(material);
+    return material;
+  }
+
+  private getTexture(id: string): THREE.Texture | null {
+    const asset = this.project.assets.textures.find((item) => item.id === id);
+    if (!asset) return null;
+    const signature = `${asset.dataUrl.length}:${asset.wrap}:${asset.filter}:${asset.repeatX}:${asset.repeatY}`;
+    const cached = this.textureCache.get(id);
+    if (cached && cached.signature === signature) return cached.texture;
+    if (cached) cached.texture.dispose();
+    const texture = new THREE.TextureLoader().load(
+      asset.dataUrl,
+      () => undefined,
+      undefined,
+      () => this.log(`Falha ao carregar textura ${asset.name}`, "error"),
+    );
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.wrapS =
+      asset.wrap === "repeat"
+        ? THREE.RepeatWrapping
+        : asset.wrap === "mirror"
+          ? THREE.MirroredRepeatWrapping
+          : THREE.ClampToEdgeWrapping;
+    texture.wrapT = texture.wrapS;
+    texture.repeat.set(asset.repeatX, asset.repeatY);
+    texture.magFilter = asset.filter === "nearest" ? THREE.NearestFilter : THREE.LinearFilter;
+    texture.minFilter = asset.filter === "nearest" ? THREE.NearestFilter : THREE.LinearMipmapLinearFilter;
+    this.textureCache.set(id, { texture, signature });
+    return texture;
+  }
+
+  private applyFlip(mesh: THREE.Mesh, sprite: SpriteComponent): void {
+    const material = mesh.material as THREE.MeshBasicMaterial | THREE.MeshStandardMaterial;
+    if (!material.map) return;
+    const map = material.map.clone();
+    map.wrapS = THREE.RepeatWrapping;
+    map.wrapT = THREE.RepeatWrapping;
+    map.repeat.set(sprite.flipX ? -1 : 1, sprite.flipY ? -1 : 1);
+    map.offset.set(sprite.flipX ? 1 : 0, sprite.flipY ? 1 : 0);
+    material.map = map;
+  }
+
+  private loadModel(nodeId: string, target: THREE.Group, assetId: string): void {
+    const asset = this.project.assets.models.find((item) => item.id === assetId);
+    if (!asset) return;
+    new GLTFLoader().load(
+      asset.dataUrl,
+      (gltf) => {
+        const record = this.records.get(nodeId);
+        if (!record) return;
+        const root = gltf.scene;
+        root.traverse((child) => {
+          child.userData.nodeId = nodeId;
+          if (child instanceof THREE.Mesh) {
+            child.castShadow = true;
+            child.receiveShadow = true;
+            const materials = Array.isArray(child.material) ? child.material : [child.material];
+            materials.forEach((material) => {
+              if ("map" in material && material.map) {
+                (material as THREE.MeshStandardMaterial).map!.colorSpace = THREE.SRGBColorSpace;
+              }
+            });
+          }
+        });
+        target.clear();
+        target.add(root);
+      },
+      undefined,
+      () => this.log(`Falha ao carregar modelo ${asset.name}`, "error"),
+    );
+  }
+
+  private applyNodeTransform(object: THREE.Object3D, data: NodeData): void {
+    object.position.fromArray(data.transform.position);
+    object.rotation.set(
+      data.transform.rotation[0] * DEG,
+      data.transform.rotation[1] * DEG,
+      data.transform.rotation[2] * DEG,
+    );
+    object.scale.fromArray(data.transform.scale);
+  }
+
+  private syncSelectedTransform(): void {
+    if (!this.selectedNodeId) return;
+    const record = this.records.get(this.selectedNodeId);
+    if (!record) return;
+    const data = record.data;
+    data.transform.position = [
+      Number(record.object.position.x.toFixed(4)),
+      Number(record.object.position.y.toFixed(4)),
+      Number(record.object.position.z.toFixed(4)),
+    ];
+    data.transform.rotation = [
+      Number((record.object.rotation.x / DEG).toFixed(2)),
+      Number((record.object.rotation.y / DEG).toFixed(2)),
+      Number((record.object.rotation.z / DEG).toFixed(2)),
+    ];
+    data.transform.scale = [
+      Number(record.object.scale.x.toFixed(4)),
+      Number(record.object.scale.y.toFixed(4)),
+      Number(record.object.scale.z.toFixed(4)),
+    ];
+    this.callbacks.onTransform?.(clone(data));
+    this.callbacks.onSelection?.(this.getSelection());
+    this.queueSave();
+  }
+
+  private disposeObjectTree(root: THREE.Object3D): void {
+    root.traverse((child) => {
+      if (child instanceof THREE.Mesh || child instanceof THREE.Points || child instanceof THREE.Line) {
+        const material = child.material;
+        if (Array.isArray(material)) material.forEach((item) => item.dispose());
+        else material.dispose();
+      }
+    });
+    root.clear();
+  }
+
+  // ------------------------------------------------------------ loop/render
+
+  private startLoop(): void {
+    const loop = () => {
+      if (this.disposed) return;
+      this.raf = requestAnimationFrame(loop);
+      const now = performance.now();
+      const delta = clamp((now - this.lastFrame) / 1000, 0, 0.1);
+      this.lastFrame = now;
+      this.elapsed += delta;
+      const started = performance.now();
+
+      if (this.getWorkspace() === "3d") this.controls3D.update();
+      else this.controls2D.update();
+
+      if (this.playing && !this.paused) {
+        this.playTime += delta;
+        this.updateAnimations();
+        this.updateScripts(delta);
+        this.physics?.step(delta);
+        this.updateParticles(delta);
+      } else if (this.previewClipId && this.previewPlaying) {
+        const clip = this.activeScene.clips.find((item) => item.id === this.previewClipId);
+        if (clip) {
+          this.previewTime += delta;
+          if (this.previewTime > clip.duration) {
+            this.previewTime = clip.loop ? this.previewTime % Math.max(0.001, clip.duration) : clip.duration;
+            if (!clip.loop) this.previewPlaying = false;
+          }
+          this.applyClip(clip, this.previewTime);
+        }
+      } else if (!this.playing) {
+        this.updateParticles(delta);
+      }
+
+      this.shaderMaterials.forEach((material) => {
+        const time = material.uniforms.uTime;
+        if (time) time.value = this.playing ? this.playTime : this.elapsed;
+      });
+
+      this.records.forEach((record) => {
+        if (record.helper) record.helper.updateMatrixWorld();
+      });
+
+      this.renderer.render(this.scene, this.renderCamera());
+      this.cpu = performance.now() - started;
+
+      this.frames += 1;
+      if (now - this.lastStats > 500) {
+        const stats: Stats = {
+          fps: Math.round((this.frames * 1000) / (now - this.lastStats)),
+          cpu: Number(this.cpu.toFixed(2)),
+          frame: Number((1000 / Math.max(1, (now - this.lastStats) / this.frames)).toFixed(2)),
+          triangles: this.renderer.info.render.triangles,
+          calls: this.renderer.info.render.calls,
+          geometries: this.renderer.info.memory.geometries,
+          textures: this.renderer.info.memory.textures,
+          bodies: this.physics?.entries.size ?? this.countBodies(),
+          nodes: this.activeScene.nodes.length,
+        };
+        this.callbacks.onStats?.(stats);
+        this.frames = 0;
+        this.lastStats = now;
+      }
+    };
+    this.raf = requestAnimationFrame(loop);
+  }
+
+  private renderCamera(): THREE.Camera {
+    const active = this.getActiveCameraObject();
+    if (active && (this.playing || this.activeScene.settings.cameraPreview)) return active;
+    return this.editorCamera;
+  }
+
+  private updateAnimations(): void {
+    for (const clip of this.activeScene.clips) {
+      if (!clip.autoplay) continue;
+      const duration = Math.max(0.001, clip.duration);
+      const time = clip.loop ? this.playTime % duration : Math.min(this.playTime, duration);
+      this.applyClip(clip, time);
+    }
+  }
+
+  applyClip(clip: AnimationClip, time: number): void {
+    for (const track of clip.tracks) {
+      const record = this.records.get(track.nodeId);
+      if (!record) continue;
+      const value = sampleTrack(track, time);
+      if (value === null) continue;
+      if (track.property === "position" && Array.isArray(value)) {
+        record.object.position.set(value[0] ?? 0, value[1] ?? 0, value[2] ?? 0);
+      } else if (track.property === "rotation" && Array.isArray(value)) {
+        record.object.rotation.set((value[0] ?? 0) * DEG, (value[1] ?? 0) * DEG, (value[2] ?? 0) * DEG);
+      } else if (track.property === "scale" && Array.isArray(value)) {
+        record.object.scale.set(value[0] ?? 1, value[1] ?? 1, value[2] ?? 1);
+      } else if (track.property === "visible") {
+        record.object.visible = Boolean(value);
+      } else if (track.property === "opacity" && record.material) {
+        const material = record.material as THREE.Material & { opacity: number; transparent: boolean };
+        material.opacity = Number(value);
+        material.transparent = Number(value) < 1;
+        material.needsUpdate = true;
+      } else if (track.property === "color" && record.material && "color" in record.material) {
+        (record.material as THREE.MeshStandardMaterial).color.set(String(value));
+      }
+    }
+  }
+
+  private updateParticles(delta: number): void {
+    this.particleStates.forEach((state) => {
+      const { positions, velocities, life, count, source } = state;
+      for (let i = 0; i < count; i += 1) {
+        life[i] += delta;
+        positions[i * 3] += velocities[i * 3] * delta;
+        positions[i * 3 + 1] += velocities[i * 3 + 1] * delta;
+        positions[i * 3 + 2] += velocities[i * 3 + 2] * delta;
+        velocities[i * 3 + 1] -= source.gravity * delta;
+        if (life[i] > source.lifetime || positions[i * 3 + 1] < -source.spread) {
+          life[i] = 0;
+          positions[i * 3] = (Math.random() - 0.5) * source.spread;
+          positions[i * 3 + 1] = source.spread * 0.5;
+          positions[i * 3 + 2] = (Math.random() - 0.5) * source.spread;
+          velocities[i * 3] = (Math.random() - 0.5) * source.speed;
+          velocities[i * 3 + 1] = Math.random() * source.speed;
+          velocities[i * 3 + 2] = (Math.random() - 0.5) * source.speed;
+        }
+      }
+      const attribute = state.points.geometry.getAttribute("position") as THREE.BufferAttribute;
+      attribute.needsUpdate = true;
+    });
+  }
+
+  private updateScripts(delta: number): void {
+    for (const instance of this.scriptInstances) {
+      if (!instance.update) continue;
+      instance.api.time = this.playTime;
+      instance.api.delta = delta;
+      try {
+        instance.update(instance.api, delta);
+      } catch (error) {
+        this.log(`Erro em ${instance.assetId}: ${(error as Error).message}`, "error");
+        instance.update = undefined;
+      }
+    }
+    this.pressed.clear();
+  }
+
+  resize(): void {
+    if (this.disposed) return;
+    const parent = this.canvas.parentElement;
+    const width = Math.max(1, parent?.clientWidth ?? this.canvas.clientWidth ?? 1);
+    const height = Math.max(1, parent?.clientHeight ?? this.canvas.clientHeight ?? 1);
+    this.renderer.setSize(width, height, false);
+    const aspect = width / height;
+    this.editor3D.aspect = aspect;
+    this.editor3D.updateProjectionMatrix();
+    const half = 7.5;
+    this.editor2D.left = -half * aspect;
+    this.editor2D.right = half * aspect;
+    this.editor2D.top = half;
+    this.editor2D.bottom = -half;
+    this.editor2D.updateProjectionMatrix();
+    this.updateCameraProjections();
+  }
+
+  private updateCameraProjections(): void {
+    const aspect = Math.max(0.0001, this.editor3D.aspect);
+    this.records.forEach((record) => {
+      if (record.object instanceof THREE.PerspectiveCamera) {
+        record.object.aspect = aspect;
+        record.object.updateProjectionMatrix();
+      } else if (record.object instanceof THREE.OrthographicCamera && record.data.camera) {
+        this.updateOrthoCamera(record.object, record.data.camera);
+      }
+    });
+  }
+
+  private updateOrthoCamera(camera: THREE.OrthographicCamera, component: CameraComponent): void {
+    const aspect = Math.max(0.0001, this.editor3D.aspect);
+    const half = Math.max(0.1, component.orthoSize / 2);
+    camera.left = -half * aspect;
+    camera.right = half * aspect;
+    camera.top = half;
+    camera.bottom = -half;
+    camera.near = Math.max(0.01, component.near);
+    camera.far = Math.max(1, component.far);
+    camera.updateProjectionMatrix();
+  }
+
+  private rebuild2DGrid(size: number, divisions: number): void {
+    const geometry = this.create2DGrid(size, divisions).geometry;
+    this.grid2D.geometry.dispose();
+    this.grid2D.geometry = geometry;
+  }
+
+  // -------------------------------------------------------------- selection
+
+  getTree(): TreeNode[] {
+    const root = this.activeScene.nodes.find((node) => node.type === "root");
+    if (!root) return [];
+    const build = (data: NodeData): TreeNode => ({
+      id: data.id,
+      name: data.name,
+      type: data.type,
+      workspace: this.activeScene.workspace,
+      visible: data.visible,
+      children: data.children
+        .map((id) => this.activeScene.nodes.find((node) => node.id === id))
+        .filter((child): child is NodeData => Boolean(child))
+        .map(build),
+    });
+    return [build(root)];
+  }
+
+  getSelection(): EditorSelection | null {
+    if (this.selectedAsset) return { ...this.selectedAsset };
+    if (!this.selectedNodeId) return null;
+    const data = this.activeScene.nodes.find((node) => node.id === this.selectedNodeId);
+    if (!data) return null;
+    return { kind: "node", node: clone(data), workspace: this.activeScene.workspace };
+  }
+
+  selectNode(id: string | null, emit = true): void {
+    this.selectedAsset = null;
+    this.selectedNodeId = id;
+    this.records.forEach((record) => this.removeHelper(record));
+    this.transform.detach();
+    if (!id) {
+      if (emit) this.callbacks.onSelection?.(null);
+      return;
+    }
+    const record = this.records.get(id);
+    if (!record) {
+      if (emit) this.callbacks.onSelection?.(null);
+      return;
+    }
+    if (record.data.type !== "root") {
+      const helper = this.createHelper(record);
+      if (helper) record.helper = helper;
+      if (this.tool !== "select" && !this.playing) this.transform.attach(record.object);
+    }
+    if (emit) this.callbacks.onSelection?.(this.getSelection());
+  }
+
+  selectAsset(assetKind: AssetKind, assetId: string): void {
+    this.selectedAsset = { kind: "asset", assetKind, assetId };
+    this.selectedNodeId = null;
+    this.records.forEach((record) => this.removeHelper(record));
+    this.transform.detach();
+    this.callbacks.onSelection?.(this.getSelection());
+  }
+
+  private createHelper(record: NodeRecord): THREE.Object3D | null {
+    const scene = this.scene;
+    if (record.data.type === "camera" && record.object instanceof THREE.Camera) {
+      const helper = new THREE.CameraHelper(record.object);
+      scene.add(helper);
+      return helper;
+    }
+    if (record.data.type === "mesh" || record.data.type === "sprite" || record.data.type === "group") {
+      const box = new THREE.BoxHelper(record.object, 0x2f81f7);
+      box.material.depthTest = false;
+      box.material.transparent = true;
+      box.material.opacity = 0.85;
+      scene.add(box);
+      return box;
+    }
+    return null;
+  }
+
+  private removeHelper(record: NodeRecord): void {
+    if (!record.helper) return;
+    record.helper.parent?.remove(record.helper);
+    if (record.helper instanceof THREE.BoxHelper) {
+      record.helper.geometry.dispose();
+      (record.helper.material as THREE.Material).dispose();
+    }
+    record.helper = null;
+  }
+
+  private getActiveCameraNode(): NodeData | null {
+    return (
+      this.activeScene.nodes.find(
+        (node) => node.type === "camera" && node.camera?.active && this.records.has(node.id),
+      ) ?? null
+    );
+  }
+
+  private getActiveCameraObject(): THREE.Camera | null {
+    const data = this.getActiveCameraNode();
+    if (!data) return null;
+    const object = this.records.get(data.id)?.object;
+    return object instanceof THREE.Camera ? object : null;
+  }
+
+  getActiveCameraId(): string | null {
+    return this.getActiveCameraNode()?.id ?? null;
+  }
+
+  setActiveCamera(id: string | null): void {
+    for (const node of this.activeScene.nodes) {
+      if (node.type === "camera" && node.camera) node.camera.active = node.id === id;
+    }
+    this.updateCameraProjections();
+    this.callbacks.onTree?.(this.getTree());
+    this.callbacks.onSelection?.(this.getSelection());
+    this.log(id ? `Câmera ativa: ${this.activeScene.nodes.find((node) => node.id === id)?.name}` : "Nenhuma câmera ativa");
+    this.queueSave();
+  }
+
+  // ------------------------------------------------------------- gizmo/tools
+
+  setTool(tool: ToolMode): void {
+    this.tool = tool;
+    this.transform.setMode(tool === "select" ? "translate" : tool);
+    this.applyToolAxes();
+    this.transform.detach();
+    this.records.forEach((record) => this.removeHelper(record));
+    if (this.selectedNodeId && tool !== "select" && !this.playing) {
+      const record = this.records.get(this.selectedNodeId);
+      if (record && record.data.type !== "root") this.transform.attach(record.object);
+    }
+  }
+
+  setSpace(space: "world" | "local"): void {
+    this.space = space;
+    this.transform.setSpace(space);
+  }
+
+  getToolState(): { tool: ToolMode; space: "world" | "local"; snap: boolean; snapStep: number } {
+    return { tool: this.tool, space: this.space, snap: this.snapEnabled, snapStep: this.snapStep };
+  }
+
+  setWireframeOverlay(enabled: boolean): void {
+    this.wireframeOverlay = enabled;
+    this.applyWireframeOverlay();
+  }
+
+  getWireframeOverlay(): boolean {
+    return this.wireframeOverlay;
+  }
+
+  private applyWireframeOverlay(): void {
+    this.records.forEach((record) => {
+      const materials: THREE.Material[] = [];
+      if (record.material) materials.push(record.material);
+      record.object.traverse((child) => {
+        if (child instanceof THREE.Mesh && !child.userData.outline) {
+          const material = child.material;
+          if (Array.isArray(material)) materials.push(...material);
+          else materials.push(material);
+        }
+      });
+      materials.forEach((material) => {
+        if ("wireframe" in material) {
+          (material as THREE.MeshStandardMaterial).wireframe = this.wireframeOverlay;
+          material.needsUpdate = true;
+        }
+      });
+    });
+  }
+
+  setSnap(enabled: boolean, step = this.snapStep): void {
+    this.snapEnabled = enabled;
+    this.snapStep = Math.max(0.01, step);
+    this.transform.setTranslationSnap(enabled ? this.snapStep : null);
+    this.transform.setRotationSnap(enabled ? 15 * DEG : null);
+    this.transform.setScaleSnap(enabled ? 0.1 : null);
+  }
+
+  private applyToolAxes(): void {
+    if (this.getWorkspace() === "2d") {
+      this.transform.showX = true;
+      this.transform.showY = true;
+      this.transform.showZ = this.tool === "rotate";
+      if (this.tool === "rotate") {
+        this.transform.showX = false;
+        this.transform.showY = false;
+      }
+    } else {
+      this.transform.showX = true;
+      this.transform.showY = true;
+      this.transform.showZ = true;
+    }
+  }
+
+  frameSelected(): void {
+    if (!this.selectedNodeId) return;
+    const record = this.records.get(this.selectedNodeId);
+    if (!record) return;
+    const box = new THREE.Box3().setFromObject(record.object);
+    if (box.isEmpty()) return;
+    const center = box.getCenter(new THREE.Vector3());
+    const size = box.getSize(new THREE.Vector3());
+    if (this.getWorkspace() === "2d") {
+      const height = Math.max(1, size.y);
+      this.controls2D.target.set(center.x, center.y, 0);
+      this.editor2D.position.set(center.x, center.y, 20);
+      this.editor2D.zoom = clamp(5 / height, 0.2, 6);
+      this.editor2D.updateProjectionMatrix();
+    } else {
+      const radius = Math.max(1, size.length() / 2);
+      this.controls3D.target.copy(center);
+      const direction = new THREE.Vector3(1, 0.65, 1).normalize();
+      this.editor3D.position.copy(center).addScaledVector(direction, radius * 2.4 + 2);
+      this.controls3D.update();
+    }
+  }
+
+  resetView(): void {
+    if (this.getWorkspace() === "2d") {
+      this.controls2D.target.set(0, 0, 0);
+      this.editor2D.position.set(0, 0, 20);
+      this.editor2D.zoom = 1;
+      this.editor2D.updateProjectionMatrix();
+      this.controls2D.update();
+    } else {
+      this.controls3D.target.set(5.5, 4, 0);
+      this.editor3D.position.set(5.5, 9, 30);
+      this.controls3D.update();
+    }
+  }
+
+  private bindPointerEvents(): void {
+    this.canvas.addEventListener("pointerdown", (event) => {
+      this.pointerDown = { x: event.clientX, y: event.clientY };
+    });
+    this.canvas.addEventListener("pointerup", (event) => {
+      if (this.playing || event.button !== 0) return;
+      if (Math.hypot(event.clientX - this.pointerDown.x, event.clientY - this.pointerDown.y) > 4) return;
+      if (this.transform.axis) return;
+      const rect = this.canvas.getBoundingClientRect();
+      this.pointer.set(
+        ((event.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1,
+        -((event.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1,
+      );
+      this.raycaster.setFromCamera(this.pointer, this.editorCamera);
+      const pickables: THREE.Object3D[] = [];
+      this.records.forEach((record) => {
+        if (record.data.type === "mesh" || record.data.type === "sprite" || record.data.type === "particles") {
+          pickables.push(record.object);
+        }
+      });
+      const hits = this.raycaster.intersectObjects(pickables, true);
+      const first = hits.find((hit) => !hit.object.userData.physicsDebug);
+      if (!first) {
+        this.selectNode(null);
+        return;
+      }
+      let object: THREE.Object3D | null = first.object;
+      let nodeId: string | null = null;
+      while (object && !nodeId) {
+        if (typeof object.userData.nodeId === "string") nodeId = object.userData.nodeId;
+        object = object.parent;
+      }
+      this.selectNode(nodeId);
+    });
+  }
+
+  private handleKeyDown(event: KeyboardEvent): void {
+    const target = event.target as HTMLElement | null;
+    if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+    if (this.playing) {
+      this.inputs.add(event.code);
+      this.pressed.add(event.code);
+      if (event.code === "Space") event.preventDefault();
+      return;
+    }
+    if (event.key === "q" || event.key === "Q") this.setTool("select");
+    else if (event.key === "w" || event.key === "W") this.setTool("translate");
+    else if (event.key === "e" || event.key === "E") this.setTool("rotate");
+    else if (event.key === "r" || event.key === "R") this.setTool("scale");
+    else if (event.key === "f" || event.key === "F") this.frameSelected();
+    else if (event.key === "Delete" || event.key === "Backspace") this.deleteSelectedNode();
+    else if (event.key === "Escape") this.selectNode(null);
+    else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") {
+      event.preventDefault();
+      if (event.shiftKey) this.redo();
+      else this.undo();
+    } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "d") {
+      event.preventDefault();
+      this.duplicateSelectedNode();
+    } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
+      event.preventDefault();
+      void this.save();
+    } else if (event.code === "Space") {
+      event.preventDefault();
+      if (this.playing) this.togglePause();
+      else this.play();
+    }
+  }
+
+
+  // --------------------------------------------------------------- workspace
+
+  getWorkspace(): Workspace {
+    return this.activeScene.workspace;
+  }
+
+  getProjectName(): string {
+    return this.project.name;
+  }
+
+  renameProject(name: string): void {
+    const clean = name.trim();
+    if (!clean) return;
+    this.project.name = clean;
+    this.log(`Projeto renomeado para ${clean}`, "info");
+    this.queueSave();
+  }
+
+  getScenes(): Array<{ id: string; name: string; workspace: Workspace }> {
+    return this.project.scenes.map((scene) => ({ id: scene.id, name: scene.name, workspace: scene.workspace }));
+  }
+
+  getActiveSceneId(): string {
+    return this.activeSceneId;
+  }
+
+  setWorkspace(workspace: Workspace): void {
+    const scene = this.project.scenes.find((item) => item.workspace === workspace);
+    if (!scene) {
+      this.log(`Não existe cena ${workspace.toUpperCase()}`, "warn");
+      return;
+    }
+    if (scene.id === this.activeSceneId) return;
+    this.setActiveScene(scene.id);
+    this.callbacks.onClips?.(clone(scene.clips));
+    this.callbacks.onSceneSettings?.(clone(scene.settings));
+  }
+
+  // -------------------------------------------------------------------- play
+
+  play(): void {
+    if (this.playing) return;
+    this.previewPlaying = false;
+    this.playing = true;
+    this.paused = false;
+    this.playTime = 0;
+    this.inputs.clear();
+    this.pressed.clear();
+    this.buildScene();
+    this.transform.detach();
+    this.records.forEach((record) => this.removeHelper(record));
+    this.buildPhysics();
+    this.startScripts();
+    this.startAudio();
+    const activeCamera = this.getActiveCameraNode();
+    if (!activeCamera) this.log("Nenhuma câmera ativa: a câmera do editor será usada", "warn");
+    this.log(`Executando ${this.activeScene.name}`, "info");
+    this.callbacks.onPlay?.(true);
+    this.callbacks.onPhysics?.(this.getPhysicsInfo());
+  }
+
+  togglePause(): void {
+    if (!this.playing) return;
+    this.paused = !this.paused;
+    this.log(this.paused ? "Jogo pausado" : "Jogo retomado", "info");
+    this.callbacks.onPlay?.(true);
+  }
+
+  stop(): void {
+    if (!this.playing) {
+      this.previewPlaying = false;
+      this.buildScene();
+      this.callbacks.onPlay?.(false);
+      return;
+    }
+    this.playing = false;
+    this.paused = false;
+    this.inputs.clear();
+    this.pressed.clear();
+    this.stopAudio();
+    this.physics?.dispose();
+    this.physics = null;
+    this.scriptInstances = [];
+    this.buildScene();
+    this.callbacks.onSelection?.(this.getSelection());
+    this.callbacks.onPlay?.(false);
+    this.callbacks.onPhysics?.(this.getPhysicsInfo());
+    this.log("Execução parada", "info");
+  }
+
+  isPlaying(): boolean {
+    return this.playing;
+  }
+
+  isPaused(): boolean {
+    return this.paused;
+  }
+
+  getPlayTime(): number {
+    return this.playTime;
+  }
+
+  private buildPhysics(): void {
+    const settings = this.activeScene.settings;
+    if (!settings.physicsEnabled) {
+      this.log("Física desativada para esta cena", "info");
+      this.physics = null;
+      return;
+    }
+    this.physics = new PhysicsSystem(
+      this.activeScene.workspace,
+      this.scene,
+      settings.gravity,
+      settings.physicsIterations,
+      settings.physicsDebug,
+      (a, b) => this.log(`Colisão: ${a} × ${b}`, "info"),
+    );
+    let count = 0;
+    for (const data of this.activeScene.nodes) {
+      if (!data.body?.enabled) continue;
+      const record = this.records.get(data.id);
+      if (!record) continue;
+      const size = this.nodeSize(data, record.object);
+      this.physics.add({
+        id: data.id,
+        name: data.name,
+        workspace: this.activeScene.workspace,
+        object: record.object,
+        type: data.body.type,
+        shape: data.body.shape,
+        mass: data.body.mass,
+        friction: data.body.friction,
+        restitution: data.body.restitution,
+        gravityScale: data.body.gravityScale,
+        linearDamping: data.body.linearDamping,
+        angularDamping: data.body.angularDamping,
+        offsetY: data.body.offsetY,
+        debug: data.body.debug,
+        size,
+      });
+      count += 1;
+    }
+    this.log(`Física iniciada com ${count} corpo(s)`, "info");
+    this.callbacks.onPhysics?.(this.getPhysicsInfo());
+  }
+
+  private nodeSize(data: NodeData, object: THREE.Object3D): [number, number, number] {
+    if (data.sprite) {
+      return [
+        Math.max(0.05, data.sprite.width * Math.abs(data.transform.scale[0])),
+        Math.max(0.05, data.sprite.height * Math.abs(data.transform.scale[1])),
+        0.2,
+      ];
+    }
+    const box = new THREE.Box3().setFromObject(object);
+    if (box.isEmpty()) return [0.5, 0.5, 0.5];
+    const size = box.getSize(new THREE.Vector3());
+    return [
+      Math.max(0.1, size.x),
+      Math.max(0.1, size.y),
+      Math.max(0.1, size.z),
+    ];
+  }
+
+  private countBodies(): number {
+    return this.activeScene.nodes.filter((node) => node.body?.enabled).length;
+  }
+
+  getPhysicsInfo(): PhysicsInfo {
+    if (this.physics) {
+      return { bodies: this.physics.getBodies(), collisions: this.physics.collisions };
+    }
+    return {
+      bodies: this.activeScene.nodes
+        .filter((node) => node.body?.enabled)
+        .map((node) => ({
+          nodeId: node.id,
+          name: node.name,
+          type: node.body!.type,
+          shape: node.body!.shape,
+        })),
+      collisions: 0,
+    };
+  }
+
+  setPhysicsDebug(enabled: boolean): void {
+    this.activeScene.settings.physicsDebug = enabled;
+    this.physics?.setDebug(enabled);
+    this.callbacks.onSceneSettings?.(clone(this.activeScene.settings));
+    this.callbacks.onPhysics?.(this.getPhysicsInfo());
+    this.queueSave();
+  }
+
+  // ----------------------------------------------------------------- scripts
+
+  private startScripts(): void {
+    for (const data of this.activeScene.nodes) {
+      const record = this.records.get(data.id);
+      if (!record) continue;
+      for (const ref of data.scripts) {
+        if (!ref.enabled) continue;
+        const asset = this.project.assets.scripts.find((script) => script.id === ref.assetId);
+        if (!asset) continue;
+        const error = this.validateScript(asset.code);
+        if (error) {
+          asset.compileError = error;
+          this.log(`Script ${asset.name}: ${error}`, "error");
+          this.callbacks.onAssets?.(this.getAssets());
+          continue;
+        }
+        asset.compileError = null;
+        const api = this.createScriptApi(data.id, record.object);
+        try {
+          const factory = new Function("api", `"use strict";\n${asset.code}`);
+          const instance = factory(api) as { start?: (api: ScriptApi) => void; update?: (api: ScriptApi, delta: number) => void } | void;
+          const script: ScriptInstance = {
+            nodeId: data.id,
+            assetId: asset.id,
+            api,
+            start: instance?.start?.bind(instance),
+            update: instance?.update?.bind(instance),
+          };
+          this.scriptInstances.push(script);
+          script.start?.(api);
+          this.log(`Script ${asset.name} iniciado em ${data.name}`, "info");
+        } catch (scriptError) {
+          this.log(`Erro ao iniciar ${asset.name}: ${(scriptError as Error).message}`, "error");
+        }
+      }
+    }
+    this.callbacks.onAssets?.(this.getAssets());
+  }
+
+  private createScriptApi(nodeId: string, object: THREE.Object3D): ScriptApi {
+    const data = this.activeScene.nodes.find((node) => node.id === nodeId);
+    return {
+      node: {
+        id: nodeId,
+        name: data?.name ?? nodeId,
+        get position() {
+          return [object.position.x, object.position.y, object.position.z] as [number, number, number];
+        },
+        get rotation() {
+          return [object.rotation.x / DEG, object.rotation.y / DEG, object.rotation.z / DEG] as [
+            number,
+            number,
+            number,
+          ];
+        },
+        get scale() {
+          return [object.scale.x, object.scale.y, object.scale.z] as [number, number, number];
+        },
+        get visible() {
+          return object.visible;
+        },
+        setPosition: (x, y, z) => object.position.set(x, y, z),
+        setRotation: (x, y, z) => object.rotation.set(x * DEG, y * DEG, z * DEG),
+        setScale: (x, y, z) => object.scale.set(x, y, z),
+        translate: (x, y, z) => {
+          object.position.x += x;
+          object.position.y += y;
+          object.position.z += z;
+        },
+        setVisible: (visible) => {
+          object.visible = visible;
+        },
+      },
+      input: {
+        isDown: (code) => this.inputs.has(code),
+        justPressed: (code) => this.pressed.has(code),
+      },
+      scene: {
+        find: (name) => {
+          const found = this.activeScene.nodes.find((node) => node.name === name);
+          return found ? { id: found.id, name: found.name } : null;
+        },
+        nodeCount: () => this.activeScene.nodes.length,
+      },
+      time: 0,
+      delta: 0,
+      log: (message) => this.log(`[${data?.name ?? "script"}] ${message}`, "info"),
+    };
+  }
+
+  private validateScript(code: string): string | null {
+    try {
+      new Function("api", code);
+      return null;
+    } catch (error) {
+      return (error as Error).message;
+    }
+  }
+
+  // ------------------------------------------------------------------- audio
+
+  private startAudio(): void {
+    for (const data of this.activeScene.nodes) {
+      if (data.type !== "audio" || !data.audio?.assetId) continue;
+      const asset = this.project.assets.audio.find((item) => item.id === data.audio?.assetId);
+      if (!asset) continue;
+      const audio = new THREE.Audio(this.audioListener);
+      audio.setVolume(data.audio.volume);
+      audio.setLoop(data.audio.loop);
+      this.audioObjects.push(audio);
+      new THREE.AudioLoader().load(
+        asset.dataUrl,
+        (buffer) => {
+          audio.setBuffer(buffer);
+          if (data.audio?.autoplay) {
+            try {
+              audio.play();
+            } catch (error) {
+              this.log(`Falha ao tocar áudio: ${(error as Error).message}`, "error");
+            }
+          }
+        },
+        undefined,
+        () => this.log(`Falha ao carregar áudio ${asset.name}`, "error"),
+      );
+    }
+  }
+
+  private stopAudio(): void {
+    this.audioObjects.forEach((audio) => {
+      if (audio.isPlaying) audio.stop();
+      audio.disconnect();
+    });
+    this.audioObjects = [];
+  }
+
+  // ----------------------------------------------------------------- setting
+
+  getSceneSettings(): SceneSettings {
+    return clone(this.activeScene.settings);
+  }
+
+  setSceneSettings(patch: Partial<SceneSettings>): void {
+    this.beginEdit();
+    Object.assign(this.activeScene.settings, patch);
+    const settings = this.activeScene.settings;
+    const scene = this.scene;
+    scene.background = new THREE.Color(settings.background);
+    scene.fog = settings.fogEnabled
+      ? new THREE.Fog(settings.fogColor, settings.fogNear, settings.fogFar)
+      : null;
+    if (this.sceneAmbient) {
+      this.sceneAmbient.color.set(settings.ambientColor);
+      this.sceneAmbient.intensity = settings.ambientIntensity;
+    }
+    this.grid3D.visible = settings.gridVisible && this.getWorkspace() === "3d";
+    this.grid2D.visible = settings.gridVisible && this.getWorkspace() === "2d";
+    this.grid3D.scale.setScalar(settings.gridSize / 40);
+    this.rebuild2DGrid(settings.gridSize, settings.gridDivisions);
+    if (this.physics) {
+      this.physics.setGravity(settings.gravity);
+      this.physics.setDebug(settings.physicsDebug);
+    }
+    if (patch.cameraPreview && !this.getActiveCameraNode()) {
+      this.log("Nenhuma câmera ativa para prévia", "warn");
+    }
+    this.callbacks.onSceneSettings?.(clone(settings));
+    this.queueSave();
+  }
+
+  getRenderSettings(): RenderSettings {
+    return clone(this.project.render);
+  }
+
+  setRenderSettings(patch: Partial<RenderSettings>): void {
+    Object.assign(this.project.render, patch);
+    this.applyRenderSettings(this.project.render);
+    this.scene.traverse((object) => {
+      if (object instanceof THREE.Mesh) {
+        const materials = Array.isArray(object.material) ? object.material : [object.material];
+        materials.forEach((material) => {
+          material.needsUpdate = true;
+        });
+      }
+    });
+    this.resize();
+    this.callbacks.onRenderSettings?.(clone(this.project.render));
+    this.queueSave();
+  }
+
+  getStats(): Stats {
+    return {
+      fps: 0,
+      cpu: 0,
+      frame: 0,
+      triangles: this.renderer.info.render.triangles,
+      calls: this.renderer.info.render.calls,
+      geometries: this.renderer.info.memory.geometries,
+      textures: this.renderer.info.memory.textures,
+      bodies: this.physics?.entries.size ?? this.countBodies(),
+      nodes: this.activeScene.nodes.length,
+    };
+  }
+
+  getRendererName(): string {
+    return this.renderer.capabilities.isWebGL2 ? "WebGL 2" : "WebGL 1";
+  }
+
+
+  // ------------------------------------------------------------------- nodes
+
+  private rootId(): string {
+    return this.activeScene.nodes.find((node) => node.type === "root")?.id ?? "";
+  }
+
+  private defaultParent(): string {
+    const selected = this.activeScene.nodes.find((node) => node.id === this.selectedNodeId);
+    if (selected && (selected.type === "group" || selected.type === "root")) return selected.id;
+    if (selected?.parentId) return selected.parentId;
+    return this.rootId();
+  }
+
+  private uniqueName(base: string): string {
+    let name = base;
+    let index = 2;
+    while (this.activeScene.nodes.some((node) => node.name === name)) {
+      name = `${base} ${index}`;
+      index += 1;
+    }
+    return name;
+  }
+
+  private createBaseNode(type: NodeType, name: string): NodeData {
+    const workspace = this.getWorkspace();
+    return {
+      id: uid(),
+      name: this.uniqueName(name),
+      type,
+      parentId: this.defaultParent(),
+      children: [],
+      visible: true,
+      transform: {
+        position: workspace === "2d" ? [0, 0, 0] : [0, 2, 0],
+        rotation: [0, 0, 0],
+        scale: [1, 1, 1],
+      },
+      scripts: [],
+    };
+  }
+
+  private firstMaterial(kind?: MaterialAsset["kind"]): string | null {
+    const asset = this.project.assets.materials.find((material) => !kind || material.kind === kind);
+    return asset?.id ?? this.project.assets.materials[0]?.id ?? null;
+  }
+
+  private commitNewNode(data: NodeData): string {
+    this.pushHistory();
+    this.activeScene.nodes.push(data);
+    const parent = this.activeScene.nodes.find((node) => node.id === data.parentId);
+    if (parent && !parent.children.includes(data.id)) parent.children.push(data.id);
+    this.buildScene();
+    this.selectedNodeId = data.id;
+    this.selectNode(data.id);
+    this.callbacks.onTree?.(this.getTree());
+    this.callbacks.onPhysics?.(this.getPhysicsInfo());
+    this.log(`Criado: ${data.name}`, "info");
+    this.queueSave();
+    return data.id;
+  }
+
+  addPrimitive(primitive: PrimitiveKind): string {
+    const data = this.createBaseNode("mesh", primitiveName(primitive));
+    data.mesh = {
+      primitive,
+      materialId: this.firstMaterial(),
+      modelAssetId: null,
+      castShadow: true,
+      receiveShadow: true,
+    };
+    return this.commitNewNode(data);
+  }
+
+  addGroup(): string {
+    return this.commitNewNode(this.createBaseNode("group", "Grupo"));
+  }
+
+  addLight(kind: LightKind = "directional"): string {
+    const data = this.createBaseNode("light", kind === "point" ? "Luz Pontual" : kind === "spot" ? "Holofote" : "Luz Direcional");
+    data.light = { ...DEFAULT_LIGHT, kind };
+    data.transform.position = this.getWorkspace() === "2d" ? [0, 0, 8] : [6, 10, 6];
+    return this.commitNewNode(data);
+  }
+
+  addCamera(): string {
+    const data = this.createBaseNode("camera", "Câmera");
+    const workspace = this.getWorkspace();
+    data.camera = {
+      ...DEFAULT_CAMERA,
+      projection: workspace === "2d" ? "orthographic" : "perspective",
+      active: !this.getActiveCameraNode(),
+    };
+    data.transform.position = workspace === "2d" ? [0, 0, 12] : [0, 4, 12];
+    return this.commitNewNode(data);
+  }
+
+  addSprite(): string {
+    const data = this.createBaseNode("sprite", "Sprite");
+    data.sprite = { ...DEFAULT_SPRITE, materialId: this.firstMaterial() };
+    return this.commitNewNode(data);
+  }
+
+  addAudioNode(): string {
+    const data = this.createBaseNode("audio", "Áudio");
+    data.audio = { assetId: null, volume: 1, loop: false, autoplay: true };
+    return this.commitNewNode(data);
+  }
+
+  addParticles(): string {
+    const data = this.createBaseNode("particles", "Partículas");
+    data.particles = { ...DEFAULT_PARTICLES };
+    return this.commitNewNode(data);
+  }
+
+  addModelNode(modelAssetId: string): string {
+    const data = this.createBaseNode("mesh", "Modelo");
+    data.mesh = {
+      primitive: "model",
+      materialId: null,
+      modelAssetId,
+      castShadow: true,
+      receiveShadow: true,
+    };
+    return this.commitNewNode(data);
+  }
+
+  deleteSelectedNode(): void {
+    if (!this.selectedNodeId) return;
+    const data = this.activeScene.nodes.find((node) => node.id === this.selectedNodeId);
+    if (!data || data.type === "root") {
+      this.log("A cena raiz não pode ser excluída", "warn");
+      return;
+    }
+    this.pushHistory();
+    const ids = new Set<string>([data.id]);
+    const collect = (id: string) => {
+      const node = this.activeScene.nodes.find((item) => item.id === id);
+      node?.children.forEach((child) => {
+        ids.add(child);
+        collect(child);
+      });
+    };
+    collect(data.id);
+    this.activeScene.nodes = this.activeScene.nodes.filter((node) => !ids.has(node.id));
+    const parent = this.activeScene.nodes.find((node) => node.id === data.parentId);
+    if (parent) parent.children = parent.children.filter((child) => child !== data.id);
+    this.selectedNodeId = parent?.id ?? null;
+    this.buildScene();
+    this.callbacks.onTree?.(this.getTree());
+    this.callbacks.onSelection?.(this.getSelection());
+    this.callbacks.onPhysics?.(this.getPhysicsInfo());
+    this.log(`Excluído: ${data.name}`, "info");
+    this.queueSave();
+  }
+
+  duplicateSelectedNode(): void {
+    if (!this.selectedNodeId) return;
+    const source = this.activeScene.nodes.find((node) => node.id === this.selectedNodeId);
+    if (!source || source.type === "root") return;
+    this.pushHistory();
+    const ids = new Set<string>();
+    const collect = (id: string) => {
+      ids.add(id);
+      this.activeScene.nodes.find((node) => node.id === id)?.children.forEach(collect);
+    };
+    collect(source.id);
+    const mapping = new Map<string, string>();
+    ids.forEach((id) => mapping.set(id, uid()));
+    const clones: NodeData[] = [];
+    for (const id of ids) {
+      const original = this.activeScene.nodes.find((node) => node.id === id);
+      if (!original) continue;
+      const copy = clone(original);
+      copy.id = mapping.get(id)!;
+      copy.children = original.children.map((child) => mapping.get(child)!).filter(Boolean);
+      copy.parentId = mapping.get(original.parentId ?? "") ?? original.parentId;
+      copy.name = original.id === source.id ? this.uniqueName(`${source.name} Cópia`) : original.name;
+      clones.push(copy);
+    }
+    this.activeScene.nodes.push(...clones);
+    const parent = this.activeScene.nodes.find((node) => node.id === source.parentId);
+    if (parent) parent.children.push(mapping.get(source.id)!);
+    this.buildScene();
+    this.selectedNodeId = mapping.get(source.id)!;
+    this.selectNode(this.selectedNodeId);
+    this.callbacks.onTree?.(this.getTree());
+    this.log(`Duplicado: ${source.name}`, "info");
+    this.queueSave();
+  }
+
+  reparentNode(nodeId: string, parentId: string): void {
+    const node = this.activeScene.nodes.find((item) => item.id === nodeId);
+    const parent = this.activeScene.nodes.find((item) => item.id === parentId);
+    if (!node || !parent || node.type === "root" || node.id === parent.id) return;
+    if (parent.type !== "group" && parent.type !== "root") return;
+    let cursor: NodeData | undefined = parent;
+    while (cursor?.parentId) {
+      if (cursor.parentId === node.id) {
+        this.log("Não é possível mover um nó para dentro de um descendente", "warn");
+        return;
+      }
+      cursor = this.activeScene.nodes.find((item) => item.id === cursor?.parentId);
+    }
+    this.pushHistory();
+    const oldParent = this.activeScene.nodes.find((item) => item.id === node.parentId);
+    if (oldParent) oldParent.children = oldParent.children.filter((child) => child !== node.id);
+    parent.children.push(node.id);
+    node.parentId = parent.id;
+    this.buildScene();
+    this.selectNode(node.id);
+    this.callbacks.onTree?.(this.getTree());
+    this.queueSave();
+  }
+
+  renameNode(id: string, name: string): void {
+    const data = this.activeScene.nodes.find((node) => node.id === id);
+    if (!data) return;
+    const clean = name.trim();
+    if (!clean) return;
+    this.beginEdit();
+    data.name = clean;
+    const record = this.records.get(id);
+    if (record) record.object.name = clean;
+    this.callbacks.onTree?.(this.getTree());
+    this.callbacks.onSelection?.(this.getSelection());
+    this.queueSave();
+  }
+
+  setNodeVisible(id: string, visible: boolean): void {
+    const data = this.activeScene.nodes.find((node) => node.id === id);
+    if (!data) return;
+    this.beginEdit();
+    data.visible = visible;
+    const record = this.records.get(id);
+    if (record) record.object.visible = visible;
+    this.callbacks.onTree?.(this.getTree());
+    this.callbacks.onSelection?.(this.getSelection());
+    this.queueSave();
+  }
+
+  updateTransform(
+    id: string,
+    transform: Partial<NodeData["transform"]>,
+  ): void {
+    const data = this.activeScene.nodes.find((node) => node.id === id);
+    if (!data) return;
+    this.beginEdit();
+    data.transform = {
+      position: transform.position ?? data.transform.position,
+      rotation: transform.rotation ?? data.transform.rotation,
+      scale: transform.scale ?? data.transform.scale,
+    };
+    const record = this.records.get(id);
+    if (record) this.applyNodeTransform(record.object, data);
+    this.callbacks.onTransform?.(clone(data));
+    this.callbacks.onSelection?.(this.getSelection());
+    this.queueSave();
+  }
+
+  updateMesh(id: string, patch: Partial<MeshComponent>): void {
+    const data = this.activeScene.nodes.find((node) => node.id === id);
+    if (!data?.mesh) return;
+    this.beginEdit();
+    const previous = { ...data.mesh };
+    data.mesh = { ...data.mesh, ...patch };
+    if (
+      data.mesh.primitive !== previous.primitive ||
+      data.mesh.modelAssetId !== previous.modelAssetId ||
+      data.mesh.primitive === "model"
+    ) {
+      this.rebuildNodeObject(id);
+    } else if (data.mesh.materialId !== previous.materialId) {
+      this.refreshNodeMaterial(id);
+    } else {
+      const mesh = this.findMesh(this.records.get(id)?.object);
+      if (mesh) {
+        mesh.castShadow = data.mesh.castShadow;
+        mesh.receiveShadow = data.mesh.receiveShadow;
+      }
+    }
+    this.callbacks.onSelection?.(this.getSelection());
+    this.queueSave();
+  }
+
+  updateLight(id: string, patch: Partial<LightComponent>): void {
+    const data = this.activeScene.nodes.find((node) => node.id === id);
+    if (!data?.light) return;
+    this.beginEdit();
+    const previousKind = data.light.kind;
+    data.light = { ...data.light, ...patch };
+    if (data.light.kind !== previousKind) {
+      this.rebuildNodeObject(id);
+    } else {
+      const light = this.records.get(id)?.object;
+      if (light instanceof THREE.Light) {
+        light.color.set(data.light.color);
+        light.intensity = data.light.intensity;
+        if (light instanceof THREE.PointLight || light instanceof THREE.SpotLight) {
+          light.distance = data.light.range;
+          light.decay = data.light.decay;
+        }
+        if (light instanceof THREE.SpotLight) {
+          light.angle = data.light.angle;
+          light.penumbra = data.light.penumbra;
+        }
+        light.castShadow = data.light.castShadow;
+        this.applyShadowSettings(light, data.light);
+        const shadow = (light as THREE.DirectionalLight).shadow;
+        if (shadow?.map) shadow.map.dispose();
+        if (shadow) shadow.map = null;
+      }
+    }
+    this.callbacks.onSelection?.(this.getSelection());
+    this.queueSave();
+  }
+
+  updateCamera(id: string, patch: Partial<CameraComponent>): void {
+    const data = this.activeScene.nodes.find((node) => node.id === id);
+    if (!data?.camera) return;
+    this.beginEdit();
+    const previousProjection = data.camera.projection;
+    data.camera = { ...data.camera, ...patch };
+    if (data.camera.active) {
+      for (const node of this.activeScene.nodes) {
+        if (node.id !== id && node.camera) node.camera.active = false;
+      }
+    }
+    if (data.camera.projection !== previousProjection) {
+      this.rebuildNodeObject(id);
+    } else {
+      const camera = this.records.get(id)?.object;
+      if (camera instanceof THREE.PerspectiveCamera) {
+        camera.fov = data.camera.fov;
+        camera.near = data.camera.near;
+        camera.far = data.camera.far;
+        camera.updateProjectionMatrix();
+      } else if (camera instanceof THREE.OrthographicCamera) {
+        this.updateOrthoCamera(camera, data.camera);
+      }
+    }
+    this.callbacks.onTree?.(this.getTree());
+    this.callbacks.onSelection?.(this.getSelection());
+    this.queueSave();
+  }
+
+  updateSprite(id: string, patch: Partial<SpriteComponent>): void {
+    const data = this.activeScene.nodes.find((node) => node.id === id);
+    if (!data?.sprite) return;
+    this.beginEdit();
+    const previous = { ...data.sprite };
+    data.sprite = { ...data.sprite, ...patch };
+    const mesh = this.findMesh(this.records.get(id)?.object);
+    if (mesh) {
+      mesh.scale.set(data.sprite.width, data.sprite.height, 1);
+      mesh.castShadow = data.sprite.castShadow;
+      mesh.receiveShadow = data.sprite.receiveShadow;
+    }
+    if (
+      data.sprite.materialId !== previous.materialId ||
+      data.sprite.flipX !== previous.flipX ||
+      data.sprite.flipY !== previous.flipY
+    ) {
+      this.refreshNodeMaterial(id);
+    }
+    this.callbacks.onSelection?.(this.getSelection());
+    this.queueSave();
+  }
+
+  updateBody(id: string, patch: Partial<BodyComponent>): void {
+    const data = this.activeScene.nodes.find((node) => node.id === id);
+    if (!data) return;
+    this.beginEdit();
+    data.body = { ...DEFAULT_BODY, ...data.body, ...patch };
+    this.callbacks.onSelection?.(this.getSelection());
+    this.callbacks.onPhysics?.(this.getPhysicsInfo());
+    if (this.playing) this.log("Alterações de física valem ao reiniciar a execução", "warn");
+    this.queueSave();
+  }
+
+  updateAudioComponent(id: string, patch: Partial<AudioComponent>): void {
+    const data = this.activeScene.nodes.find((node) => node.id === id);
+    if (!data?.audio) return;
+    this.beginEdit();
+    data.audio = { ...data.audio, ...patch };
+    this.callbacks.onSelection?.(this.getSelection());
+    this.queueSave();
+  }
+
+  updateParticleComponent(id: string, patch: Partial<ParticleComponent>): void {
+    const data = this.activeScene.nodes.find((node) => node.id === id);
+    if (!data?.particles) return;
+    this.beginEdit();
+    data.particles = { ...data.particles, ...patch };
+    this.rebuildNodeObject(id);
+    this.callbacks.onSelection?.(this.getSelection());
+    this.queueSave();
+  }
+
+  setNodeMaterial(id: string, materialId: string | null): void {
+    const data = this.activeScene.nodes.find((node) => node.id === id);
+    if (data?.mesh) this.updateMesh(id, { materialId });
+    else if (data?.sprite) this.updateSprite(id, { materialId });
+  }
+
+  addScriptToNode(id: string, assetId: string): void {
+    const data = this.activeScene.nodes.find((node) => node.id === id);
+    if (!data || data.scripts.some((ref) => ref.assetId === assetId)) return;
+    this.beginEdit();
+    data.scripts.push({ assetId, enabled: true });
+    this.callbacks.onSelection?.(this.getSelection());
+    this.log(`Script vinculado a ${data.name}`, "info");
+    this.queueSave();
+  }
+
+  removeScriptFromNode(id: string, assetId: string): void {
+    const data = this.activeScene.nodes.find((node) => node.id === id);
+    if (!data) return;
+    this.beginEdit();
+    data.scripts = data.scripts.filter((ref) => ref.assetId !== assetId);
+    this.callbacks.onSelection?.(this.getSelection());
+    this.queueSave();
+  }
+
+  toggleNodeScript(id: string, assetId: string, enabled: boolean): void {
+    const data = this.activeScene.nodes.find((node) => node.id === id);
+    const ref = data?.scripts.find((item) => item.assetId === assetId);
+    if (!ref) return;
+    this.beginEdit();
+    ref.enabled = enabled;
+    this.callbacks.onSelection?.(this.getSelection());
+    this.queueSave();
+  }
+
+  private findMesh(object: THREE.Object3D | undefined): THREE.Mesh | null {
+    if (!object) return null;
+    if (object instanceof THREE.Mesh) return object;
+    let found: THREE.Mesh | null = null;
+    object.traverse((child) => {
+      if (!found && child instanceof THREE.Mesh) found = child;
+    });
+    return found;
+  }
+
+  private refreshNodeMaterial(id: string): void {
+    const record = this.records.get(id);
+    if (!record) return;
+    const data = record.data;
+    if (!data.mesh && !data.sprite) return;
+    const material = this.buildMaterial(
+      data.mesh?.materialId ?? data.sprite?.materialId ?? null,
+      Boolean(data.sprite),
+    );
+    if (record.material) record.material.dispose();
+    record.material = material;
+    const mesh = this.findMesh(record.object);
+    if (mesh) {
+      mesh.material = material;
+      if (data.sprite) {
+        mesh.scale.set(data.sprite.width, data.sprite.height, 1);
+        if (data.sprite.flipX || data.sprite.flipY) this.applyFlip(mesh, data.sprite);
+      }
+    }
+    if (data.mesh?.primitive === "model") {
+      record.object.traverse((child) => {
+        if (child instanceof THREE.Mesh) child.material = material;
+      });
+    }
+  }
+
+  private rebuildNodeObject(id: string): void {
+    const record = this.records.get(id);
+    if (!record) return;
+    const parent = record.object.parent;
+    const children = [...record.object.children].filter(
+      (child) => child.userData.nodeId && child.userData.nodeId !== id,
+    );
+    this.removeHelper(record);
+    this.transform.detach();
+    const next = this.createRecord(record.data);
+    children.forEach((child) => next.object.add(child));
+    if (parent) {
+      parent.remove(record.object);
+      parent.add(next.object);
+    }
+    next.object.userData.nodeId = id;
+    next.object.visible = record.data.visible;
+    this.applyNodeTransform(next.object, record.data);
+    if (record.material) record.material.dispose();
+    record.object = next.object;
+    record.material = next.material;
+    record.helper = null;
+    if (this.selectedNodeId === id) this.selectNode(id, false);
+    this.updateCameraProjections();
+  }
+
+
+  // ------------------------------------------------------------------ assets
+
+  getAssets(): AssetCollection {
+    return clone(this.project.assets);
+  }
+
+  getAsset<T>(kind: AssetKind, id: string): T | null {
+    const asset = (this.project.assets[kind] as unknown[]).find(
+      (item) => (item as { id: string }).id === id,
+    );
+    return asset ? (clone(asset) as T) : null;
+  }
+
+  private uniqueAssetName(kind: AssetKind, base: string): string {
+    const list = this.project.assets[kind] as unknown as Array<{ name: string }>;
+    let name = base;
+    let index = 2;
+    while (list.some((asset) => asset.name === name)) {
+      name = `${base} ${index}`;
+      index += 1;
+    }
+    return name;
+  }
+
+  private emitAssets(): void {
+    this.callbacks.onAssets?.(this.getAssets());
+    if (this.selectedAsset) {
+      const asset = this.getAsset<unknown>(this.selectedAsset.assetKind, this.selectedAsset.assetId);
+      if (asset) this.callbacks.onSelection?.(this.getSelection());
+    }
+  }
+
+  createMaterial(name = "Material"): string {
+    this.pushHistory();
+    const asset: MaterialAsset = {
+      ...DEFAULT_MATERIAL,
+      id: uid(),
+      name: this.uniqueAssetName("materials", name),
+      color: "#88b4ff",
+    };
+    (this.project.assets.materials as MaterialAsset[]).push(asset);
+    this.emitAssets();
+    this.selectAsset("materials", asset.id);
+    this.log(`Material criado: ${asset.name}`, "info");
+    this.queueSave();
+    return asset.id;
+  }
+
+  updateMaterialAsset(id: string, patch: Partial<MaterialAsset>): void {
+    this.beginEdit();
+    const asset = this.project.assets.materials.find((item) => item.id === id);
+    if (!asset) return;
+    Object.assign(asset, patch);
+    this.refreshMaterialUsage(id);
+    this.emitAssets();
+    this.queueSave();
+  }
+
+  deleteMaterial(id: string): void {
+    this.pushHistory();
+    const asset = this.project.assets.materials.find((item) => item.id === id);
+    if (!asset) return;
+    this.project.assets.materials = this.project.assets.materials.filter((item) => item.id !== id);
+    const fallback = this.firstMaterial();
+    for (const node of this.activeScene.nodes) {
+      if (node.mesh?.materialId === id) {
+        node.mesh.materialId = fallback;
+        this.refreshNodeMaterial(node.id);
+      }
+      if (node.sprite?.materialId === id) {
+        node.sprite.materialId = fallback;
+        this.refreshNodeMaterial(node.id);
+      }
+    }
+    if (this.selectedAsset?.assetId === id) this.selectNode(null);
+    this.emitAssets();
+    this.log(`Material excluído: ${asset.name}`, "info");
+    this.queueSave();
+  }
+
+  createTextureProcedural(
+    kind: GeneratorKind,
+    colorA: string,
+    colorB: string,
+    size = 256,
+    name = "Textura",
+  ): string {
+    this.pushHistory();
+    const generated = generateTexture(kind, colorA, colorB, size);
+    const asset: TextureAsset = {
+      id: uid(),
+      name: this.uniqueAssetName("textures", name),
+      dataUrl: generated.dataUrl,
+      width: generated.width,
+      height: generated.height,
+      wrap: "repeat",
+      filter: kind === "grid" || kind === "checker" ? "nearest" : "linear",
+      repeatX: 1,
+      repeatY: 1,
+      generator: { kind, colorA, colorB, size },
+    };
+    this.project.assets.textures.push(asset);
+    this.emitAssets();
+    this.selectAsset("textures", asset.id);
+    this.log(`Textura gerada: ${asset.name} (${asset.width}×${asset.height})`, "info");
+    this.queueSave();
+    return asset.id;
+  }
+
+  async importTexture(file: File): Promise<void> {
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(file);
+      });
+      const size = await this.imageSize(dataUrl);
+      const asset: TextureAsset = {
+        id: uid(),
+        name: this.uniqueAssetName("textures", file.name.replace(/\.[^.]+$/, "") || "Textura"),
+        dataUrl,
+        width: size.width,
+        height: size.height,
+        wrap: "repeat",
+        filter: "linear",
+        repeatX: 1,
+        repeatY: 1,
+        generator: null,
+      };
+      this.pushHistory();
+      this.project.assets.textures.push(asset);
+      this.emitAssets();
+      this.selectAsset("textures", asset.id);
+      this.log(`Textura importada: ${asset.name} (${asset.width}×${asset.height})`, "info");
+      this.queueSave();
+    } catch (error) {
+      this.log(`Falha ao importar textura: ${(error as Error).message}`, "error");
+    }
+  }
+
+  updateTextureAsset(id: string, patch: Partial<TextureAsset>): void {
+    this.beginEdit();
+    const asset = this.project.assets.textures.find((item) => item.id === id);
+    if (!asset) return;
+    Object.assign(asset, patch);
+    const cached = this.textureCache.get(id);
+    if (cached) {
+      cached.texture.dispose();
+      this.textureCache.delete(id);
+    }
+    this.project.assets.materials
+      .filter((material) => material.textureId === id)
+      .forEach((material) => this.refreshMaterialUsage(material.id));
+    this.project.assets.materials
+      .filter((material) => material.shaderId)
+      .forEach((material) => {
+        const shader = this.project.assets.shaders.find((item) => item.id === material.shaderId);
+        if (shader?.uniforms.some((uniform) => uniform.type === "texture" && uniform.value === id)) {
+          this.refreshMaterialUsage(material.id);
+        }
+      });
+    this.emitAssets();
+    this.queueSave();
+  }
+
+  deleteTexture(id: string): void {
+    this.pushHistory();
+    const asset = this.project.assets.textures.find((item) => item.id === id);
+    if (!asset) return;
+    this.project.assets.textures = this.project.assets.textures.filter((item) => item.id !== id);
+    const cached = this.textureCache.get(id);
+    if (cached) {
+      cached.texture.dispose();
+      this.textureCache.delete(id);
+    }
+    this.project.assets.materials.forEach((material) => {
+      if (material.textureId === id) material.textureId = null;
+      if (material.shaderId) {
+        const shader = this.project.assets.shaders.find((item) => item.id === material.shaderId);
+        shader?.uniforms.forEach((uniform) => {
+          if (uniform.type === "texture" && uniform.value === id) uniform.value = "";
+        });
+      }
+      this.refreshMaterialUsage(material.id);
+    });
+    if (this.selectedAsset?.assetId === id) this.selectNode(null);
+    this.emitAssets();
+    this.queueSave();
+  }
+
+  createShader(name = "Shader"): string {
+    this.pushHistory();
+    const asset: ShaderAsset = {
+      id: uid(),
+      name: this.uniqueAssetName("shaders", name),
+      vertex: DEFAULT_SHADER_VERTEX,
+      fragment: DEFAULT_SHADER_FRAGMENT,
+      uniforms: [
+        { name: "uTime", type: "float", value: 0 },
+        { name: "uColor", type: "color", value: "#ffffff" },
+      ],
+      compileError: null,
+    };
+    this.project.assets.shaders.push(asset);
+    this.emitAssets();
+    this.selectAsset("shaders", asset.id);
+    this.log(`Shader criado: ${asset.name}`, "info");
+    this.queueSave();
+    return asset.id;
+  }
+
+  updateShaderAsset(id: string, patch: Partial<ShaderAsset>): void {
+    this.beginEdit();
+    const asset = this.project.assets.shaders.find((item) => item.id === id);
+    if (!asset) return;
+    Object.assign(asset, patch);
+    this.project.assets.materials
+      .filter((material) => material.shaderId === id)
+      .forEach((material) => this.refreshMaterialUsage(material.id));
+    this.emitAssets();
+    this.queueSave();
+  }
+
+  compileShader(id: string): void {
+    const asset = this.project.assets.shaders.find((item) => item.id === id);
+    if (!asset) return;
+    const material = this.buildShaderMaterial(asset, null);
+    const scene = new THREE.Scene();
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material);
+    scene.add(mesh);
+    const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 10);
+    camera.position.z = 2;
+    const target = new THREE.WebGLRenderTarget(2, 2);
+    const errors: string[] = [];
+    const originalError = console.error;
+    console.error = (...args: unknown[]) => {
+      errors.push(args.map((value) => String(value)).join(" "));
+      originalError(...args);
+    };
+    const previousTarget = this.renderer.getRenderTarget();
+    try {
+      this.renderer.setRenderTarget(target);
+      this.renderer.render(scene, camera);
+    } catch (error) {
+      errors.push((error as Error).message);
+    } finally {
+      this.renderer.setRenderTarget(previousTarget);
+      console.error = originalError;
+      target.dispose();
+      mesh.geometry.dispose();
+      material.dispose();
+      this.shaderMaterials.delete(material);
+    }
+    const message = errors.join("\n").trim();
+    asset.compileError = message ? message.slice(0, 1200) : null;
+    this.emitAssets();
+    if (asset.compileError) this.log(`Shader ${asset.name}: erro de compilação`, "error");
+    else this.log(`Shader ${asset.name} compilado com sucesso`, "info");
+    this.queueSave();
+  }
+
+  deleteShader(id: string): void {
+    this.pushHistory();
+    const asset = this.project.assets.shaders.find((item) => item.id === id);
+    if (!asset) return;
+    this.project.assets.shaders = this.project.assets.shaders.filter((item) => item.id !== id);
+    this.project.assets.materials.forEach((material) => {
+      if (material.shaderId === id) material.shaderId = null;
+      this.refreshMaterialUsage(material.id);
+    });
+    if (this.selectedAsset?.assetId === id) this.selectNode(null);
+    this.emitAssets();
+    this.queueSave();
+  }
+
+  createScript(name = "script.js", code = DEFAULT_SCRIPT): string {
+    this.pushHistory();
+    const asset: ScriptAsset = {
+      id: uid(),
+      name: this.uniqueAssetName("scripts", name),
+      code,
+      compileError: null,
+    };
+    this.project.assets.scripts.push(asset);
+    this.emitAssets();
+    this.selectAsset("scripts", asset.id);
+    this.log(`Script criado: ${asset.name}`, "info");
+    this.queueSave();
+    return asset.id;
+  }
+
+  updateScriptAsset(id: string, patch: Partial<ScriptAsset>): void {
+    this.beginEdit();
+    const asset = this.project.assets.scripts.find((item) => item.id === id);
+    if (!asset) return;
+    Object.assign(asset, patch);
+    if (patch.code !== undefined) asset.compileError = this.validateScript(asset.code);
+    this.emitAssets();
+    this.queueSave();
+  }
+
+  deleteScript(id: string): void {
+    this.pushHistory();
+    const asset = this.project.assets.scripts.find((item) => item.id === id);
+    if (!asset) return;
+    this.project.assets.scripts = this.project.assets.scripts.filter((item) => item.id !== id);
+    for (const node of this.activeScene.nodes) {
+      node.scripts = node.scripts.filter((ref) => ref.assetId !== id);
+    }
+    if (this.selectedAsset?.assetId === id) this.selectNode(null);
+    this.emitAssets();
+    this.callbacks.onSelection?.(this.getSelection());
+    this.queueSave();
+  }
+
+  async importModel(file: File): Promise<void> {
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(file);
+      });
+      const asset = {
+        id: uid(),
+        name: this.uniqueAssetName("models", file.name.replace(/\.[^.]+$/, "") || "Modelo"),
+        dataUrl,
+        fileName: file.name,
+      };
+      this.pushHistory();
+      this.project.assets.models.push(asset);
+      this.emitAssets();
+      this.selectAsset("models", asset.id);
+      this.log(`Modelo importado: ${asset.name}`, "info");
+      this.queueSave();
+    } catch (error) {
+      this.log(`Falha ao importar modelo: ${(error as Error).message}`, "error");
+    }
+  }
+
+  deleteModel(id: string): void {
+    this.pushHistory();
+    const asset = this.project.assets.models.find((item) => item.id === id);
+    if (!asset) return;
+    this.project.assets.models = this.project.assets.models.filter((item) => item.id !== id);
+    for (const node of this.activeScene.nodes) {
+      if (node.mesh?.modelAssetId === id) {
+        node.mesh.modelAssetId = null;
+        this.rebuildNodeObject(node.id);
+      }
+    }
+    if (this.selectedAsset?.assetId === id) this.selectNode(null);
+    this.emitAssets();
+    this.queueSave();
+  }
+
+  async importAudio(file: File): Promise<void> {
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(file);
+      });
+      const asset = {
+        id: uid(),
+        name: this.uniqueAssetName("audio", file.name.replace(/\.[^.]+$/, "") || "Áudio"),
+        dataUrl,
+        fileName: file.name,
+      };
+      this.pushHistory();
+      this.project.assets.audio.push(asset);
+      this.emitAssets();
+      this.selectAsset("audio", asset.id);
+      this.log(`Áudio importado: ${asset.name}`, "info");
+      this.queueSave();
+    } catch (error) {
+      this.log(`Falha ao importar áudio: ${(error as Error).message}`, "error");
+    }
+  }
+
+  deleteAudioAsset(id: string): void {
+    this.pushHistory();
+    const asset = this.project.assets.audio.find((item) => item.id === id);
+    if (!asset) return;
+    this.project.assets.audio = this.project.assets.audio.filter((item) => item.id !== id);
+    for (const node of this.activeScene.nodes) {
+      if (node.audio?.assetId === id) node.audio.assetId = null;
+    }
+    if (this.selectedAsset?.assetId === id) this.selectNode(null);
+    this.emitAssets();
+    this.queueSave();
+  }
+
+  private clearTextureCache(): void {
+    this.textureCache.forEach((entry) => entry.texture.dispose());
+    this.textureCache.clear();
+  }
+
+  private refreshMaterialUsage(materialId: string): void {
+    this.records.forEach((record) => {
+      if (record.data.mesh?.materialId === materialId || record.data.sprite?.materialId === materialId) {
+        this.refreshNodeMaterial(record.data.id);
+      }
+    });
+  }
+
+  private imageSize(dataUrl: string): Promise<{ width: number; height: number }> {
+    return new Promise((resolve) => {
+      const image = new Image();
+      image.onload = () => resolve({ width: image.naturalWidth, height: image.naturalHeight });
+      image.onerror = () => resolve({ width: 0, height: 0 });
+      image.src = dataUrl;
+    });
+  }
+
+  // --------------------------------------------------------------- animation
+
+  getClips(): AnimationClip[] {
+    return clone(this.activeScene.clips);
+  }
+
+  getPreviewState(): { clipId: string | null; time: number; playing: boolean } {
+    return { clipId: this.previewClipId, time: this.previewTime, playing: this.previewPlaying };
+  }
+
+  setPreviewClip(clipId: string): void {
+    if (!this.activeScene.clips.some((clip) => clip.id === clipId)) return;
+    this.previewClipId = clipId;
+    this.previewTime = 0;
+    this.previewPlaying = false;
+    const clip = this.activeScene.clips.find((item) => item.id === clipId);
+    if (clip) this.applyClip(clip, 0);
+  }
+
+  setPreviewTime(time: number): void {
+    const clip = this.activeScene.clips.find((item) => item.id === this.previewClipId);
+    if (!clip) return;
+    this.previewTime = clamp(time, 0, clip.duration);
+    this.previewPlaying = false;
+    this.applyClip(clip, this.previewTime);
+  }
+
+  setPreviewPlaying(playing: boolean): void {
+    if (!this.previewClipId) return;
+    this.previewPlaying = playing;
+  }
+
+  createClip(name = "Animação"): string {
+    this.pushHistory();
+    const clip: AnimationClip = {
+      id: uid(),
+      name: this.uniqueName(name),
+      duration: 2,
+      loop: true,
+      autoplay: true,
+      tracks: [],
+    };
+    this.activeScene.clips.push(clip);
+    this.previewClipId = clip.id;
+    this.previewTime = 0;
+    this.callbacks.onClips?.(this.getClips());
+    this.log(`Animação criada: ${clip.name}`, "info");
+    this.queueSave();
+    return clip.id;
+  }
+
+  updateClip(id: string, patch: Partial<AnimationClip>): void {
+    this.beginEdit();
+    const clip = this.activeScene.clips.find((item) => item.id === id);
+    if (!clip) return;
+    Object.assign(clip, patch);
+    if (patch.duration !== undefined) clip.duration = Math.max(0.1, clip.duration);
+    this.callbacks.onClips?.(this.getClips());
+    this.queueSave();
+  }
+
+  deleteClip(id: string): void {
+    this.pushHistory();
+    const clip = this.activeScene.clips.find((item) => item.id === id);
+    if (!clip) return;
+    this.activeScene.clips = this.activeScene.clips.filter((item) => item.id !== id);
+    if (this.previewClipId === id) {
+      this.previewClipId = this.activeScene.clips[0]?.id ?? null;
+      this.previewTime = 0;
+    }
+    this.callbacks.onClips?.(this.getClips());
+    this.log(`Animação excluída: ${clip.name}`, "info");
+    this.queueSave();
+  }
+
+  addKeyframe(clipId: string, nodeId: string, property: TrackProperty): void {
+    this.beginEdit();
+    const clip = this.activeScene.clips.find((item) => item.id === clipId);
+    const record = this.records.get(nodeId);
+    if (!clip || !record) return;
+    let value: number[] | string | boolean | number;
+    if (property === "position") {
+      value = [record.object.position.x, record.object.position.y, record.object.position.z];
+    } else if (property === "rotation") {
+      value = [
+        record.object.rotation.x / DEG,
+        record.object.rotation.y / DEG,
+        record.object.rotation.z / DEG,
+      ];
+    } else if (property === "scale") {
+      value = [record.object.scale.x, record.object.scale.y, record.object.scale.z];
+    } else if (property === "opacity") {
+      value = record.material ? (record.material as THREE.Material & { opacity: number }).opacity : 1;
+    } else if (property === "color") {
+      const material = record.material as (THREE.Material & { color?: THREE.Color }) | null;
+      value = material?.color ? `#${material.color.getHexString()}` : "#ffffff";
+    } else {
+      value = record.object.visible;
+    }
+    let track = clip.tracks.find((item) => item.nodeId === nodeId && item.property === property);
+    if (!track) {
+      track = { id: uid(), nodeId, property, keys: [] };
+      clip.tracks.push(track);
+    }
+    const time = Number(this.previewTime.toFixed(3));
+    const existing = track.keys.find((key) => Math.abs(key.time - time) < 0.005);
+    if (existing) existing.value = value;
+    else track.keys.push({ id: uid(), time, value, easing: "linear" });
+    track.keys.sort((a, b) => a.time - b.time);
+    if (time > clip.duration) clip.duration = time;
+    this.callbacks.onClips?.(this.getClips());
+    this.log(`Keyframe ${property} @ ${time.toFixed(2)}s`, "info");
+    this.queueSave();
+  }
+
+  removeKeyframe(clipId: string, trackId: string, keyId: string): void {
+    this.beginEdit();
+    const clip = this.activeScene.clips.find((item) => item.id === clipId);
+    if (!clip) return;
+    const track = clip.tracks.find((item) => item.id === trackId);
+    if (!track) return;
+    track.keys = track.keys.filter((key) => key.id !== keyId);
+    if (track.keys.length === 0) clip.tracks = clip.tracks.filter((item) => item.id !== trackId);
+    this.callbacks.onClips?.(this.getClips());
+    this.queueSave();
+  }
+
+  stopPreview(): void {
+    this.previewPlaying = false;
+    this.previewTime = 0;
+    this.buildScene();
+    this.callbacks.onSelection?.(this.getSelection());
+  }
+
+  // ----------------------------------------------------------------- history
+
+  pushHistory(): void {
+    const entry = {
+      nodes: clone(this.activeScene.nodes),
+      clips: clone(this.activeScene.clips),
+      assets: clone(this.project.assets),
+    };
+    this.history.push(entry);
+    if (this.history.length > 60) this.history.shift();
+    this.redoStack = [];
+  }
+
+  beginEdit(): void {
+    const now = performance.now();
+    if (now - this.lastEditAt > 700) this.pushHistory();
+    this.lastEditAt = now;
+  }
+
+  getHistoryState(): { canUndo: boolean; canRedo: boolean } {
+    return { canUndo: this.history.length > 0, canRedo: this.redoStack.length > 0 };
+  }
+
+  undo(): void {
+    const entry = this.history.pop();
+    if (!entry) return;
+    this.redoStack.push({
+      nodes: clone(this.activeScene.nodes),
+      clips: clone(this.activeScene.clips),
+      assets: clone(this.project.assets),
+    });
+    this.activeScene.nodes = entry.nodes;
+    this.activeScene.clips = entry.clips;
+    this.project.assets = entry.assets;
+    this.clearTextureCache();
+    this.selectedNodeId = null;
+    this.selectedAsset = null;
+    this.buildScene();
+    this.callbacks.onAssets?.(this.getAssets());
+    this.callbacks.onTree?.(this.getTree());
+    this.callbacks.onClips?.(this.getClips());
+    this.callbacks.onSelection?.(null);
+    this.callbacks.onPhysics?.(this.getPhysicsInfo());
+    this.log("Desfeito", "info");
+    this.queueSave();
+  }
+
+  redo(): void {
+    const entry = this.redoStack.pop();
+    if (!entry) return;
+    this.history.push({
+      nodes: clone(this.activeScene.nodes),
+      clips: clone(this.activeScene.clips),
+      assets: clone(this.project.assets),
+    });
+    this.activeScene.nodes = entry.nodes;
+    this.activeScene.clips = entry.clips;
+    this.project.assets = entry.assets;
+    this.clearTextureCache();
+    this.selectedNodeId = null;
+    this.selectedAsset = null;
+    this.buildScene();
+    this.callbacks.onAssets?.(this.getAssets());
+    this.callbacks.onTree?.(this.getTree());
+    this.callbacks.onClips?.(this.getClips());
+    this.callbacks.onSelection?.(null);
+    this.callbacks.onPhysics?.(this.getPhysicsInfo());
+    this.log("Refeito", "info");
+    this.queueSave();
+  }
+
+  // -------------------------------------------------------------------- save
+
+  async save(showLog = true): Promise<void> {
+    this.project.activeSceneId = this.activeSceneId;
+    await saveProjectData(clone(this.project), this.storageKey);
+    if (showLog) this.log("Projeto salvo", "info");
+  }
+
+  private queueSave(): void {
+    if (this.saveTimer) window.clearTimeout(this.saveTimer);
+    this.saveTimer = window.setTimeout(() => {
+      void this.save(false);
+    }, 700);
+  }
+
+  getProjectData(): ProjectData {
+    return clone(this.project);
+  }
+
+  exportProject(): void {
+    downloadProject(this.project);
+    this.log("Projeto exportado", "info");
+  }
+
+  async importProject(file: File): Promise<void> {
+    try {
+      const data = await readProjectFile(file);
+      this.project = data;
+      this.activeSceneId = data.activeSceneId;
+      this.selectedNodeId = null;
+      this.selectedAsset = null;
+      this.history = [];
+      this.redoStack = [];
+      this.textureCache.forEach((entry) => entry.texture.dispose());
+      this.textureCache.clear();
+      this.setActiveScene(data.activeSceneId, true);
+      this.callbacks.onTree?.(this.getTree());
+      this.callbacks.onAssets?.(this.getAssets());
+      this.callbacks.onClips?.(this.getClips());
+      this.callbacks.onSceneSettings?.(this.getSceneSettings());
+      this.callbacks.onRenderSettings?.(this.getRenderSettings());
+      this.callbacks.onSelection?.(null);
+      this.callbacks.onPhysics?.(this.getPhysicsInfo());
+      this.log("Projeto importado", "info");
+      await this.save(false);
+    } catch (error) {
+      this.log(`Falha ao importar projeto: ${(error as Error).message}`, "error");
+    }
+  }
+
+  // ------------------------------------------------------------------ console
+
+  getLogs(): LogEntry[] {
+    return [...this.logs];
+  }
+
+  clearLogs(): void {
+    this.logs = [];
+    this.callbacks.onLogsCleared?.();
+  }
+
+  runCommand(input: string): void {
+    const [command, ...args] = input.trim().split(/\s+/);
+    if (!command) return;
+    this.log(`> ${input}`, "info");
+    if (command === "help") {
+      this.log("Comandos: stats, play, pause, stop, gravity x y z, select <nome>, spawn cube|sphere|light|camera, wireframe on|off, save, clear", "info");
+    } else if (command === "stats") {
+      const stats = this.getStats();
+      this.log(`FPS ${stats.fps} · ${stats.calls} draws · ${stats.triangles} triângulos · ${stats.bodies} corpos · ${stats.nodes} nós`, "info");
+    } else if (command === "play") this.play();
+    else if (command === "pause") this.togglePause();
+    else if (command === "stop") this.stop();
+    else if (command === "select") {
+      const name = args.join(" ");
+      const node = this.activeScene.nodes.find((item) => item.name.toLowerCase() === name.toLowerCase());
+      if (node) this.selectNode(node.id);
+      else this.log(`Nó não encontrado: ${name}`, "warn");
+    } else if (command === "spawn") {
+      const kind = args[0];
+      if (kind === "cube") this.addPrimitive("box");
+      else if (kind === "sphere") this.addPrimitive("sphere");
+      else if (kind === "light") this.addLight();
+      else if (kind === "camera") this.addCamera();
+      else this.log("spawn cube|sphere|light|camera", "warn");
+    } else if (command === "gravity") {
+      const gravity: [number, number, number] = [
+        Number(args[0] ?? 0),
+        Number(args[1] ?? -9.81),
+        Number(args[2] ?? 0),
+      ];
+      this.setSceneSettings({ gravity });
+      this.log(`Gravidade: ${gravity.join(", ")}`, "info");
+    } else if (command === "wireframe") {
+      const enabled = args[0] !== "off";
+      this.records.forEach((record) => {
+        if (record.material && "wireframe" in record.material) {
+          (record.material as THREE.MeshStandardMaterial).wireframe = enabled;
+        }
+      });
+      this.log(`Wireframe ${enabled ? "ativado" : "desativado"}`, "info");
+    } else if (command === "save") {
+      void this.save();
+    } else if (command === "clear") {
+      this.clearLogs();
+    } else {
+      this.log(`Comando desconhecido: ${command}`, "warn");
+    }
+  }
+
+  log(message: string, level: LogEntry["level"] = "info"): void {
+    const entry: LogEntry = {
+      id: this.logId++,
+      time: new Date().toLocaleTimeString("pt-BR", { hour12: false }),
+      level,
+      message,
+    };
+    this.logs.push(entry);
+    if (this.logs.length > 300) this.logs.shift();
+    this.callbacks.onLog?.(entry);
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    cancelAnimationFrame(this.raf);
+    window.removeEventListener("keydown", this.onKeyDown);
+    window.removeEventListener("keyup", this.onKeyUp);
+    window.removeEventListener("resize", this.onWindowResize);
+    this.resizeObserver.disconnect();
+    if (this.saveTimer) window.clearTimeout(this.saveTimer);
+    void this.save(false);
+    this.stopAudio();
+    this.physics?.dispose();
+    this.controls3D.dispose();
+    this.controls2D.dispose();
+    this.transform.dispose();
+    this.textureCache.forEach((entry) => entry.texture.dispose());
+    this.textureCache.clear();
+    this.geometryCache.forEach((geometry) => geometry.dispose());
+    this.geometryCache.clear();
+    this.toonGradient.dispose();
+    if (this.rootGroup) this.disposeObjectTree(this.rootGroup);
+    this.renderer.dispose();
+  }
+}
+
+const DEFAULT_SCRIPT = `// Script de nó. Use api.node, api.input e api.scene.
+return {
+  start(api) {
+    api.log("Iniciado em " + api.node.name);
+  },
+  update(api, dt) {
+    const p = api.node.position;
+    api.node.setPosition(p[0], p[1], p[2]);
+  },
+};`;
+
+function primitiveName(primitive: PrimitiveKind): string {
+  const names: Record<string, string> = {
+    box: "Cubo",
+    sphere: "Esfera",
+    plane: "Plano",
+    cylinder: "Cilindro",
+    cone: "Cone",
+    torus: "Toro",
+    capsule: "Cápsula",
+    octahedron: "Octaedro",
+    model: "Modelo",
+  };
+  return names[primitive] ?? primitive;
+}
+

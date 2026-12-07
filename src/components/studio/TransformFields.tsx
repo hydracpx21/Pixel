@@ -1,11 +1,15 @@
 import { useEffect, useState } from "react";
-import type { SelectionInfo } from "../../engine/PixelEngine";
-
 export type TransformPatch = {
   position?: [number, number, number];
   rotation?: [number, number, number];
   scale?: [number, number, number];
 };
+
+export interface Transformable {
+  position: [number, number, number];
+  rotation: [number, number, number];
+  scale: [number, number, number];
+}
 
 const AXES = [
   { key: "x", label: "X", className: "axis-x" },
@@ -56,7 +60,7 @@ export function TransformFields({
   disabled,
   onChange,
 }: {
-  selection: SelectionInfo;
+  selection: Transformable;
   disabled?: boolean;
   onChange: (patch: TransformPatch) => void;
 }) {

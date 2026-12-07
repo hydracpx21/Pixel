@@ -1,7 +1,16 @@
 import { useEffect, useState, type ReactNode } from "react";
-import type { EngineStats, SelectionInfo, TreeNode } from "../../engine/PixelEngine";
-import { TransformFields, type TransformPatch } from "./TransformFields";
+import type { GameEngine } from "../../engine/pro/GameEngine";
 import {
+  DEFAULT_BODY,
+  type MaterialAsset,
+  type ShaderAsset,
+  type TextureAsset,
+} from "../../engine/pro/types";
+import { TransformFields, type TransformPatch } from "./TransformFields";
+import type { NodeViewSelection, StatsView, StudioSelection, TreeViewNode } from "./viewTypes";
+import {
+  IconBolt,
+  IconCamera,
   IconChevronDown,
   IconChevronRight,
   IconClose,
@@ -9,44 +18,27 @@ import {
   IconEye,
   IconEyeOff,
   IconFolder,
-  IconLayers,
+  IconImage,
   IconLock,
+  IconMusic,
   IconSearch,
   IconSun,
+  IconTrash,
 } from "../icons";
 
-/* ---------------- Hierarchy ---------------- */
+/* ---------------------------------------------------------- hierarchy */
 
-function nodeIcon(type: TreeNode["type"]) {
-  switch (type) {
-    case "light":
-      return <IconSun size={15} />;
-    case "mesh":
-      return <IconCube size={15} />;
-    case "group":
-    case "root":
-      return <IconFolder size={15} />;
-    case "camera":
-      return <IconLayers size={15} />;
-    default:
-      return <IconLayers size={15} />;
-  }
+function nodeIcon(type: TreeViewNode["type"]) {
+  if (type === "light") return <IconSun size={15} />;
+  if (type === "mesh") return <IconCube size={15} />;
+  if (type === "camera") return <IconCamera size={15} />;
+  if (type === "sprite") return <IconImage size={15} />;
+  if (type === "audio") return <IconMusic size={15} />;
+  return <IconFolder size={15} />;
 }
 
-function matches(node: TreeNode, term: string): boolean {
-  if (!term) return true;
-  if (node.name.toLowerCase().includes(term)) return true;
-  return node.children.some((child) => matches(child, term));
-}
-
-interface HierarchyProps {
-  tree: TreeNode;
-  selectedId: string | null;
-  expanded: Set<string>;
-  onToggleExpand: (id: string) => void;
-  onSelect: (id: string) => void;
-  onToggleVisible: (id: string, visible: boolean) => void;
-  onClose: () => void;
+function matches(node: TreeViewNode, term: string): boolean {
+  return !term || node.name.toLowerCase().includes(term) || node.children.some((child) => matches(child, term));
 }
 
 export function HierarchyPanel({
@@ -57,47 +49,41 @@ export function HierarchyPanel({
   onSelect,
   onToggleVisible,
   onClose,
-}: HierarchyProps) {
+  onAdd,
+  workspace,
+}: {
+  tree: TreeViewNode;
+  selectedId: string | null;
+  expanded: Set<string>;
+  onToggleExpand: (id: string) => void;
+  onSelect: (id: string) => void;
+  onToggleVisible: (id: string, visible: boolean) => void;
+  onClose: () => void;
+  onAdd: (kind: "group" | "mesh" | "light" | "camera" | "sprite" | "particles" | "audio") => void;
+  workspace: "3d" | "2d";
+}) {
   const [filter, setFilter] = useState("");
+  const [open, setOpen] = useState(false);
   const term = filter.trim().toLowerCase();
+  const options: Array<[string, string]> =
+    workspace === "2d"
+      ? [["sprite", "Sprite"], ["camera", "Câmera 2D"], ["light", "Luz"], ["particles", "Partículas"], ["audio", "Áudio"], ["group", "Grupo"]]
+      : [["mesh", "Malha"], ["light", "Luz"], ["camera", "Câmera"], ["group", "Grupo"], ["particles", "Partículas"], ["audio", "Áudio"]];
 
-  const renderNode = (node: TreeNode, depth: number): ReactNode => {
+  const renderNode = (node: TreeViewNode, depth: number): ReactNode => {
     if (!matches(node, term)) return null;
     const isOpen = term ? true : expanded.has(node.id);
     return (
       <div key={node.id}>
-        <div
-          className={`tree-row${selectedId === node.id ? " is-selected" : ""}${node.visible ? "" : " is-hidden"}`}
-          style={{ paddingLeft: 8 + depth * 14 }}
-          onClick={() => onSelect(node.id)}
-        >
+        <div className={`tree-row${selectedId === node.id ? " is-selected" : ""}${node.visible ? "" : " is-hidden"}`} style={{ paddingLeft: 8 + depth * 14 }} onClick={() => onSelect(node.id)}>
           {node.expandable ? (
-            <button
-              type="button"
-              className={`tree-row__chevron${isOpen ? " is-open" : ""}`}
-              onClick={(event) => {
-                event.stopPropagation();
-                onToggleExpand(node.id);
-              }}
-              aria-label={isOpen ? "Recolher" : "Expandir"}
-            >
+            <button type="button" className={`tree-row__chevron${isOpen ? " is-open" : ""}`} onClick={(event) => { event.stopPropagation(); onToggleExpand(node.id); }} aria-label={isOpen ? "Recolher" : "Expandir"}>
               <IconChevronRight size={13} />
             </button>
-          ) : (
-            <span className="tree-row__chevron" />
-          )}
+          ) : <span className="tree-row__chevron" />}
           <span className={`tree-row__icon tree-row__icon--${node.type}`}>{nodeIcon(node.type)}</span>
           <span className="tree-row__name">{node.name}</span>
-          <button
-            type="button"
-            className="tree-row__eye"
-            onClick={(event) => {
-              event.stopPropagation();
-              onToggleVisible(node.id, !node.visible);
-            }}
-            aria-label={node.visible ? "Ocultar" : "Mostrar"}
-            title={node.visible ? "Ocultar" : "Mostrar"}
-          >
+          <button type="button" className="tree-row__eye" onClick={(event) => { event.stopPropagation(); onToggleVisible(node.id, !node.visible); }} aria-label={node.visible ? "Ocultar" : "Mostrar"}>
             {node.visible ? <IconEye size={14} /> : <IconEyeOff size={14} />}
           </button>
         </div>
@@ -110,33 +96,36 @@ export function HierarchyPanel({
     <section className="studio-panel hierarchy">
       <header className="studio-panel__header">
         <h2>Cena</h2>
-        <button type="button" className="panel-close" onClick={onClose} aria-label="Fechar painel Cena">
-          <IconClose size={15} />
-        </button>
+        <div className="panel-header-actions">
+          <button type="button" className="panel-close" onClick={() => setOpen((value) => !value)} aria-label="Adicionar nó" title="Adicionar nó"><IconBolt size={15} /></button>
+          <button type="button" className="panel-close" onClick={onClose} aria-label="Fechar painel Cena"><IconClose size={15} /></button>
+        </div>
+        {open ? (
+          <div className="menu-dropdown menu-dropdown--right">
+            {options.map(([kind, label]) => (
+              <button key={kind} type="button" className="menu-dropdown__item" onClick={() => { onAdd(kind as "group"); setOpen(false); }}>
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
+        ) : null}
       </header>
       <div className="hierarchy__filter">
         <IconSearch size={15} />
-        <input
-          value={filter}
-          onChange={(event) => setFilter(event.target.value)}
-          placeholder="Filtrar nós..."
-          aria-label="Filtrar nós"
-        />
-        {filter ? (
-          <button type="button" onClick={() => setFilter("")} aria-label="Limpar filtro">
-            <IconClose size={12} />
-          </button>
-        ) : null}
+        <input value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Filtrar nós..." aria-label="Filtrar nós" />
+        {filter ? <button type="button" onClick={() => setFilter("")} aria-label="Limpar filtro"><IconClose size={12} /></button> : null}
       </div>
       <div className="hierarchy__tree">{renderNode(tree, 0)}</div>
     </section>
   );
 }
 
-/* ---------------- Manipulate ---------------- */
+/* --------------------------------------------------------- manipulate */
 
-interface ManipulateProps {
-  selection: SelectionInfo | null;
+export function ManipulatePanel({
+  selection, space, snap, snapStep, onSpace, onSnap, onSnapStep, onTransform, onClose, workspace,
+}: {
+  selection: NodeViewSelection | null;
   space: "world" | "local";
   snap: boolean;
   snapStep: number;
@@ -145,30 +134,15 @@ interface ManipulateProps {
   onSnapStep: (step: number) => void;
   onTransform: (patch: TransformPatch) => void;
   onClose: () => void;
-}
-
-export function ManipulatePanel({
-  selection,
-  space,
-  snap,
-  snapStep,
-  onSpace,
-  onSnap,
-  onSnapStep,
-  onTransform,
-  onClose,
-}: ManipulateProps) {
+  workspace: "3d" | "2d";
+}) {
   const [open, setOpen] = useState(true);
-
   return (
     <section className="studio-panel manipulate">
       <header className="studio-panel__header">
-        <h2>Manipulação 3D</h2>
-        <button type="button" className="panel-close" onClick={onClose} aria-label="Fechar painel Manipulação">
-          <IconClose size={15} />
-        </button>
+        <h2>Manipulação {workspace === "2d" ? "2D" : "3D"}</h2>
+        <button type="button" className="panel-close" onClick={onClose} aria-label="Fechar painel Manipulação"><IconClose size={15} /></button>
       </header>
-
       <div className="manipulate__options">
         <div className="manipulate__row">
           <span>Espaço:</span>
@@ -179,455 +153,445 @@ export function ManipulatePanel({
         </div>
         <div className="manipulate__row">
           <span>Snap:</span>
-          <label className="mini-check">
-            <input type="checkbox" checked={snap} onChange={() => onSnap(!snap)} />
-            <span />
-          </label>
+          <label className="mini-check"><input type="checkbox" checked={snap} onChange={() => onSnap(!snap)} /><span /></label>
           <select value={snapStep} onChange={(event) => onSnapStep(Number(event.target.value))} disabled={!snap}>
-            {[0.1, 0.25, 0.5, 1].map((step) => (
-              <option key={step} value={step}>
-                {step}
-              </option>
-            ))}
+            {[0.1, 0.25, 0.5, 1].map((step) => <option key={step} value={step}>{step}</option>)}
           </select>
         </div>
       </div>
-
       <button type="button" className="section-toggle" onClick={() => setOpen((value) => !value)}>
-        <IconChevronDown size={14} className={open ? "" : "is-collapsed"} />
-        Transformação
+        <IconChevronDown size={14} className={open ? "" : "is-collapsed"} /> Transformação
       </button>
-
-      {open ? (
-        selection ? (
-          <TransformFields selection={selection} onChange={onTransform} />
-        ) : (
-          <p className="panel-empty">Selecione um objeto na cena.</p>
-        )
-      ) : null}
+      {open ? selection ? <TransformFields selection={selection} onChange={onTransform} /> : <p className="panel-empty">Selecione um objeto na cena.</p> : null}
     </section>
   );
 }
 
-/* ---------------- Inspector ---------------- */
+/* ---------------------------------------------------------- inspector */
 
-function InspectorSection({
-  title,
-  children,
-  defaultOpen = true,
-}: {
-  title: string;
-  children: ReactNode;
-  defaultOpen?: boolean;
-}) {
+function Section({ title, children, defaultOpen = true }: { title: string; children: ReactNode; defaultOpen?: boolean }) {
   const [open, setOpen] = useState(defaultOpen);
   return (
     <div className="inspector-section">
       <button type="button" className="section-toggle" onClick={() => setOpen((value) => !value)}>
-        <IconChevronDown size={14} className={open ? "" : "is-collapsed"} />
-        {title}
+        <IconChevronDown size={14} className={open ? "" : "is-collapsed"} /> {title}
       </button>
       {open ? <div className="inspector-section__body">{children}</div> : null}
     </div>
   );
 }
 
+function ColorRow({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
+  return <div className="prop-row"><span>{label}</span><div className="color-field"><input type="color" value={value} onChange={(event) => onChange(event.target.value)} /><code>{value.toUpperCase()}</code></div></div>;
+}
+
+function NumberRow({ label, value, onChange, min, max, step = 0.1, slider }: { label: string; value: number; onChange: (value: number) => void; min?: number; max?: number; step?: number; slider?: boolean }) {
+  return (
+    <div className="prop-row">
+      <span>{label}</span>
+      {slider && min !== undefined && max !== undefined ? (
+        <div className="slider-field">
+          <input type="range" min={min} max={max} step={step} value={value} onChange={(event) => onChange(Number(event.target.value))} />
+          <input type="number" min={min} max={max} step={step} value={value} onChange={(event) => onChange(Number(event.target.value))} />
+        </div>
+      ) : <input type="number" className="plain-number" step={step} value={value} onChange={(event) => onChange(Number(event.target.value))} />}
+    </div>
+  );
+}
+
+function ToggleRow({ label, value, onChange }: { label: string; value: boolean; onChange: (value: boolean) => void }) {
+  return <div className="prop-row"><span>{label}</span><button type="button" role="switch" aria-checked={value} className={`toggle toggle--sm${value ? " is-on" : ""}`} onClick={() => onChange(!value)}><span className="toggle__thumb" /></button></div>;
+}
+
+function SelectRow({ label, value, options, onChange }: { label: string; value: string; options: Array<{ value: string; label: string }>; onChange: (value: string) => void }) {
+  return <div className="prop-row"><span>{label}</span><select className="prop-select" value={value} onChange={(event) => onChange(event.target.value)}>{options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></div>;
+}
+
+function TextArea({ label, value, onChange, rows = 8 }: { label: string; value: string; onChange: (value: string) => void; rows?: number }) {
+  return <div className="prop-column"><span>{label}</span><textarea className="prop-textarea" rows={rows} value={value} onChange={(event) => onChange(event.target.value)} spellCheck={false} /></div>;
+}
+
+function Action({ children, onClick, danger }: { children: ReactNode; onClick: () => void; danger?: boolean }) {
+  return <button type="button" className={`inspector-action${danger ? " is-danger" : ""}`} onClick={onClick}>{children}</button>;
+}
+
 interface InspectorProps {
-  selection: SelectionInfo | null;
+  selection: StudioSelection | null;
+  engine: GameEngine | null;
+  lastNodeId: string | null;
   canBack: boolean;
   canForward: boolean;
   onBack: () => void;
   onForward: () => void;
   onTransform: (patch: TransformPatch) => void;
-  onLight: (patch: { color?: string; intensity?: number; angle?: number; shadows?: boolean }) => void;
-  onEnvironment: (patch: { energy?: number; skyColor?: string; fogNear?: number; fogFar?: number }) => void;
-  onMaterial: (color: string) => void;
-  onFov: (fov: number) => void;
-  onVisible: (visible: boolean) => void;
+  onRefresh: () => void;
   onClose: () => void;
+  onOpenSettings: () => void;
 }
 
-export function InspectorPanel({
-  selection,
-  canBack,
-  canForward,
-  onBack,
-  onForward,
-  onTransform,
-  onLight,
-  onEnvironment,
-  onMaterial,
-  onFov,
-  onVisible,
-  onClose,
-}: InspectorProps) {
+export function InspectorPanel({ selection, engine, lastNodeId, canBack, canForward, onBack, onForward, onTransform, onRefresh, onClose, onOpenSettings }: InspectorProps) {
   const [filter, setFilter] = useState("");
   const [locked, setLocked] = useState(false);
   const term = filter.trim().toLowerCase();
   const show = (title: string) => !term || title.toLowerCase().includes(term);
+  const asset = selection?.kind === "asset" ? engine?.getAsset<{ name?: string }>(selection.assetKind, selection.id) : null;
+  const title = selection?.kind === "node" ? selection.name : asset?.name ?? "Nenhum objeto";
+  const update = (fn: (engine: GameEngine, id: string) => void) => {
+    if (!engine || selection?.kind !== "node") return;
+    fn(engine, selection.id);
+    onRefresh();
+  };
 
   return (
     <section className="studio-panel inspector">
-      <header className="studio-panel__header">
-        <h2>Inspetor</h2>
-        <button type="button" className="panel-close" onClick={onClose} aria-label="Fechar painel Inspetor">
-          <IconClose size={15} />
-        </button>
-      </header>
-
+      <header className="studio-panel__header"><h2>Inspetor</h2><button type="button" className="panel-close" onClick={onClose} aria-label="Fechar painel Inspetor"><IconClose size={15} /></button></header>
       <div className="inspector__object">
-        <span className="inspector__object-icon">{selection ? <IconCube size={16} /> : null}</span>
-        <strong>{selection?.name ?? "Nenhum objeto"}</strong>
+        <span className="inspector__object-icon">{selection?.kind === "node" ? (selection.type === "light" ? <IconSun size={16} /> : selection.type === "camera" ? <IconCamera size={16} /> : selection.type === "sprite" ? <IconImage size={16} /> : selection.type === "audio" ? <IconMusic size={16} /> : selection.type === "particles" ? <IconBolt size={16} /> : <IconCube size={16} />) : selection?.kind === "asset" ? <IconImage size={16} /> : null}</span>
+        <strong>{title}</strong>
         <div className="inspector__nav">
-          <button type="button" onClick={onBack} disabled={!canBack} aria-label="Seleção anterior">
-            <IconChevronRight size={14} className="flip" />
-          </button>
-          <button type="button" onClick={onForward} disabled={!canForward} aria-label="Próxima seleção">
-            <IconChevronRight size={14} />
-          </button>
-          <button
-            type="button"
-            className={locked ? "is-active" : ""}
-            onClick={() => setLocked((value) => !value)}
-            aria-label={locked ? "Desbloquear edição" : "Bloquear edição"}
-            title={locked ? "Desbloquear edição" : "Bloquear edição"}
-          >
-            <IconLock size={14} />
-          </button>
+          <button type="button" onClick={onBack} disabled={!canBack} aria-label="Seleção anterior"><IconChevronRight size={14} className="flip" /></button>
+          <button type="button" onClick={onForward} disabled={!canForward} aria-label="Próxima seleção"><IconChevronRight size={14} /></button>
+          <button type="button" className={locked ? "is-active" : ""} onClick={() => setLocked((value) => !value)} aria-label="Bloquear edição"><IconLock size={14} /></button>
         </div>
       </div>
-
       <div className="inspector__filter">
-        <input
-          value={filter}
-          onChange={(event) => setFilter(event.target.value)}
-          placeholder="Filtrar propriedades..."
-          aria-label="Filtrar propriedades"
-        />
+        <input value={filter} onChange={(event) => setFilter(event.target.value)} placeholder={selection?.kind === "asset" ? "Filtrar propriedades do recurso..." : "Filtrar propriedades..."} aria-label="Filtrar propriedades" />
       </div>
-
       <div className="inspector__scroll">
-        {!selection ? (
-          <p className="panel-empty">Selecione um objeto na cena para editar suas propriedades.</p>
-        ) : (
-          <>
-            {show("Transformação") ? (
-              <InspectorSection title="Transformação">
-                <TransformFields selection={selection} disabled={locked} onChange={onTransform} />
-              </InspectorSection>
-            ) : null}
-
-            {selection.light && show("Luz") ? (
-              <InspectorSection title="Luz">
-                <div className="prop-row">
-                  <span>Cor</span>
-                  <div className="color-field">
-                    <input
-                      type="color"
-                      value={selection.light.color}
-                      disabled={locked}
-                      onChange={(event) => onLight({ color: event.target.value })}
-                    />
-                    <code>{selection.light.color.toUpperCase()}</code>
-                  </div>
-                </div>
-                <div className="prop-row">
-                  <span>Intensidade</span>
-                  <div className="slider-field">
-                    <input
-                      type="range"
-                      min={0}
-                      max={5}
-                      step={0.1}
-                      value={selection.light.intensity}
-                      disabled={locked}
-                      onChange={(event) => onLight({ intensity: Number(event.target.value) })}
-                    />
-                    <input
-                      type="number"
-                      step={0.1}
-                      value={selection.light.intensity}
-                      disabled={locked}
-                      onChange={(event) => onLight({ intensity: Number(event.target.value) })}
-                    />
-                  </div>
-                </div>
-                <div className="prop-row">
-                  <span>Ângulo</span>
-                  <div className="slider-field">
-                    <input
-                      type="range"
-                      min={0}
-                      max={2}
-                      step={0.1}
-                      value={selection.light.angle}
-                      disabled={locked}
-                      onChange={(event) => onLight({ angle: Number(event.target.value) })}
-                    />
-                    <input
-                      type="number"
-                      step={0.1}
-                      value={selection.light.angle}
-                      disabled={locked}
-                      onChange={(event) => onLight({ angle: Number(event.target.value) })}
-                    />
-                  </div>
-                </div>
-                <div className="prop-row">
-                  <span>Sombras</span>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={selection.light.shadows}
-                    className={`toggle toggle--sm${selection.light.shadows ? " is-on" : ""}`}
-                    onClick={() => !locked && onLight({ shadows: !selection.light?.shadows })}
-                  >
-                    <span className="toggle__thumb" />
-                  </button>
-                </div>
-              </InspectorSection>
-            ) : null}
-
-            {selection.materialColor && show("Material") ? (
-              <InspectorSection title="Material">
-                <div className="prop-row">
-                  <span>Cor</span>
-                  <div className="color-field">
-                    <input
-                      type="color"
-                      value={selection.materialColor}
-                      disabled={locked}
-                      onChange={(event) => onMaterial(event.target.value)}
-                    />
-                    <code>{selection.materialColor.toUpperCase()}</code>
-                  </div>
-                </div>
-              </InspectorSection>
-            ) : null}
-
-            {(selection.environment || selection.light) && show("Ambiente") ? (
-              <InspectorSection title="Ambiente">
-                {selection.environment ? (
-                  <>
-                    <div className="prop-row">
-                      <span>Energia</span>
-                      <div className="slider-field">
-                        <input
-                          type="range"
-                          min={0}
-                          max={2}
-                          step={0.05}
-                          value={selection.environment.energy}
-                          disabled={locked}
-                          onChange={(event) => onEnvironment({ energy: Number(event.target.value) })}
-                        />
-                        <input
-                          type="number"
-                          step={0.05}
-                          value={selection.environment.energy}
-                          disabled={locked}
-                          onChange={(event) => onEnvironment({ energy: Number(event.target.value) })}
-                        />
-                      </div>
-                    </div>
-                    <div className="prop-row">
-                      <span>Cor do Céu</span>
-                      <div className="color-field">
-                        <input
-                          type="color"
-                          value={selection.environment.skyColor}
-                          disabled={locked}
-                          onChange={(event) => onEnvironment({ skyColor: event.target.value })}
-                        />
-                        <code>{selection.environment.skyColor.toUpperCase()}</code>
-                      </div>
-                    </div>
-                    {selection.type === "fog" ? (
-                      <>
-                        <div className="prop-row">
-                          <span>Início</span>
-                          <input
-                            type="number"
-                            className="plain-number"
-                            value={selection.environment.fogNear}
-                            disabled={locked}
-                            onChange={(event) => onEnvironment({ fogNear: Number(event.target.value) })}
-                          />
-                        </div>
-                        <div className="prop-row">
-                          <span>Fim</span>
-                          <input
-                            type="number"
-                            className="plain-number"
-                            value={selection.environment.fogFar}
-                            disabled={locked}
-                            onChange={(event) => onEnvironment({ fogFar: Number(event.target.value) })}
-                          />
-                        </div>
-                      </>
-                    ) : null}
-                  </>
-                ) : (
-                  <p className="panel-empty">Selecione Sky, Névoa ou Cena Principal.</p>
-                )}
-              </InspectorSection>
-            ) : null}
-
-            {selection.camera && show("Câmera") ? (
-              <InspectorSection title="Câmera">
-                <div className="prop-row">
-                  <span>Campo de visão</span>
-                  <div className="slider-field">
-                    <input
-                      type="range"
-                      min={20}
-                      max={100}
-                      step={1}
-                      value={selection.camera.fov}
-                      disabled={locked}
-                      onChange={(event) => onFov(Number(event.target.value))}
-                    />
-                    <input
-                      type="number"
-                      step={1}
-                      value={selection.camera.fov}
-                      disabled={locked}
-                      onChange={(event) => onFov(Number(event.target.value))}
-                    />
-                  </div>
-                </div>
-              </InspectorSection>
-            ) : null}
-
-            {show("Avançado") ? (
-              <InspectorSection title="Avançado" defaultOpen={false}>
-                <div className="prop-row">
-                  <span>ID</span>
-                  <code className="prop-code">{selection.id}</code>
-                </div>
-                <div className="prop-row">
-                  <span>Tipo</span>
-                  <code className="prop-code">{selection.type}</code>
-                </div>
-                <div className="prop-row">
-                  <span>Visível</span>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={selection.visible}
-                    className={`toggle toggle--sm${selection.visible ? " is-on" : ""}`}
-                    onClick={() => !locked && onVisible(!selection.visible)}
-                  >
-                    <span className="toggle__thumb" />
-                  </button>
-                </div>
-              </InspectorSection>
-            ) : null}
-          </>
-        )}
+        {!selection ? <p className="panel-empty">Selecione um nó da cena ou um recurso da biblioteca.</p>
+          : selection.kind === "node" ? (
+            <NodeInspector selection={selection} engine={engine} locked={locked} show={show} update={update} onTransform={onTransform} onOpenSettings={onOpenSettings} />
+          ) : (
+            <AssetInspector selection={selection} engine={engine} locked={locked} lastNodeId={lastNodeId} onRefresh={onRefresh} />
+          )}
       </div>
     </section>
   );
 }
 
-/* ---------------- Performance ---------------- */
-
-export function PerformancePanel({ stats, onClose }: { stats: EngineStats | null; onClose: () => void }) {
-  const [history, setHistory] = useState<number[]>([]);
-
-  useEffect(() => {
-    if (!stats) return;
-    setHistory((current) => [...current.slice(-59), Math.min(stats.fps, 144)]);
-  }, [stats]);
-
-  const width = 260;
-  const height = 52;
-  const points = history
-    .map((fps, index) => `${(index / Math.max(history.length - 1, 1)) * width},${height - (fps / 144) * height}`)
-    .join(" ");
+function NodeInspector({
+  selection, engine, locked, show, update, onTransform, onOpenSettings,
+}: {
+  selection: NodeViewSelection;
+  engine: GameEngine | null;
+  locked: boolean;
+  show: (title: string) => boolean;
+  update: (fn: (engine: GameEngine, id: string) => void) => void;
+  onTransform: (patch: TransformPatch) => void;
+  onOpenSettings: () => void;
+}) {
+  const node = selection.node;
+  const assets = engine?.getAssets();
+  if (node.type === "root") {
+    return (
+      <>
+        <Section title="Cena">
+          <div className="prop-row"><span>Nome</span><code className="prop-code">{node.name}</code></div>
+          <div className="prop-row"><span>Escala do grid</span><code className="prop-code">{engine?.getSceneSettings().gridSize ?? 0}</code></div>
+          <Action onClick={onOpenSettings}>Configurações da cena e renderização</Action>
+        </Section>
+        <Section title="Avançado" defaultOpen={false}>
+          <div className="prop-row"><span>ID</span><code className="prop-code">{node.id}</code></div>
+          <div className="prop-row"><span>Tipo</span><code className="prop-code">{node.type}</code></div>
+        </Section>
+      </>
+    );
+  }
+  const { mesh, sprite, light, camera, particles, audio } = node;
+  const body = node.body ?? DEFAULT_BODY;
+  const materials = assets?.materials ?? [];
+  const scripts = assets?.scripts ?? [];
+  const audioAssets = assets?.audio ?? [];
+  const attached = new Set(node.scripts.map((ref) => ref.assetId));
+  const available = scripts.filter((script) => !attached.has(script.id));
 
   return (
-    <section className="studio-panel performance">
-      <header className="studio-panel__header">
-        <h2>Desempenho</h2>
-        <button type="button" className="panel-close" onClick={onClose} aria-label="Fechar painel Desempenho">
-          <IconClose size={15} />
-        </button>
-      </header>
-
-      <div className="perf__fps">
-        <span className="perf__value">{stats?.fps ?? 0}</span>
-        <span className="perf__max">/ 120</span>
-      </div>
-      <div className="perf__graph">
-        <span className="perf__axis perf__axis--top">120</span>
-        <span className="perf__axis perf__axis--mid">60</span>
-        <span className="perf__axis perf__axis--bottom">0</span>
-        <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none">
-          <defs>
-            <linearGradient id="perf-fill" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0" stopColor="#42d17a" stopOpacity="0.34" />
-              <stop offset="1" stopColor="#42d17a" stopOpacity="0" />
-            </linearGradient>
-          </defs>
-          {history.length > 1 ? (
-            <>
-              <polygon points={`0,${height} ${points} ${width},${height}`} fill="url(#perf-fill)" />
-              <polyline points={points} fill="none" stroke="#42d17a" strokeWidth="1.6" vectorEffect="non-scaling-stroke" />
-            </>
+    <>
+      {show("Transformação") ? <Section title="Transformação"><TransformFields selection={selection} disabled={locked} onChange={onTransform} /></Section> : null}
+      {mesh && show("Malha") ? (
+        <Section title="Malha">
+          <SelectRow label="Forma" value={mesh.primitive} options={[
+            { value: "box", label: "Cubo" }, { value: "sphere", label: "Esfera" }, { value: "plane", label: "Plano" },
+            { value: "cylinder", label: "Cilindro" }, { value: "cone", label: "Cone" }, { value: "torus", label: "Toro" },
+            { value: "capsule", label: "Cápsula" }, { value: "octahedron", label: "Octaedro" }, { value: "model", label: "Modelo importado" },
+          ]} onChange={(value) => update((current, id) => current.updateMesh(id, { primitive: value as typeof mesh.primitive, modelAssetId: value === "model" ? mesh.modelAssetId : null }))} />
+          {mesh.primitive === "model" ? <SelectRow label="Modelo" value={mesh.modelAssetId ?? ""} options={[{ value: "", label: "Nenhum" }, ...(assets?.models ?? []).map((model) => ({ value: model.id, label: model.name }))]} onChange={(value) => update((current, id) => current.updateMesh(id, { modelAssetId: value || null }))} /> : null}
+          <SelectRow label="Material" value={mesh.materialId ?? ""} options={[{ value: "", label: "Padrão" }, ...materials.map((material) => ({ value: material.id, label: material.name }))]} onChange={(value) => update((current, id) => current.setNodeMaterial(id, value || null))} />
+          <ToggleRow label="Projeta sombra" value={mesh.castShadow} onChange={(value) => update((current, id) => current.updateMesh(id, { castShadow: value }))} />
+          <ToggleRow label="Recebe sombra" value={mesh.receiveShadow} onChange={(value) => update((current, id) => current.updateMesh(id, { receiveShadow: value }))} />
+        </Section>
+      ) : null}
+      {sprite && show("Sprite") ? (
+        <Section title="Sprite">
+          <SelectRow label="Material" value={sprite.materialId ?? ""} options={[{ value: "", label: "Padrão" }, ...materials.map((material) => ({ value: material.id, label: material.name }))]} onChange={(value) => update((current, id) => current.setNodeMaterial(id, value || null))} />
+          <NumberRow label="Largura" value={sprite.width} step={0.1} onChange={(value) => update((current, id) => current.updateSprite(id, { width: Math.max(0.01, value) }))} />
+          <NumberRow label="Altura" value={sprite.height} step={0.1} onChange={(value) => update((current, id) => current.updateSprite(id, { height: Math.max(0.01, value) }))} />
+          <ToggleRow label="Inverter X" value={sprite.flipX} onChange={(value) => update((current, id) => current.updateSprite(id, { flipX: value }))} />
+          <ToggleRow label="Inverter Y" value={sprite.flipY} onChange={(value) => update((current, id) => current.updateSprite(id, { flipY: value }))} />
+          <ToggleRow label="Projeta sombra" value={sprite.castShadow} onChange={(value) => update((current, id) => current.updateSprite(id, { castShadow: value }))} />
+          <ToggleRow label="Recebe sombra" value={sprite.receiveShadow} onChange={(value) => update((current, id) => current.updateSprite(id, { receiveShadow: value }))} />
+        </Section>
+      ) : null}
+      {light && show("Luz") ? (
+        <Section title="Luz">
+          <SelectRow label="Tipo" value={light.kind} options={[{ value: "directional", label: "Direcional" }, { value: "point", label: "Pontual" }, { value: "spot", label: "Holofote" }]} onChange={(value) => update((current, id) => current.updateLight(id, { kind: value as typeof light.kind }))} />
+          <ColorRow label="Cor" value={light.color} onChange={(value) => update((current, id) => current.updateLight(id, { color: value }))} />
+          <NumberRow label="Intensidade" value={light.intensity} min={0} max={10} step={0.1} slider onChange={(value) => update((current, id) => current.updateLight(id, { intensity: value }))} />
+          {light.kind !== "directional" ? <NumberRow label="Alcance" value={light.range} min={0} max={100} step={0.5} slider onChange={(value) => update((current, id) => current.updateLight(id, { range: value }))} /> : null}
+          {light.kind === "spot" ? <>
+            <NumberRow label="Ângulo" value={light.angle} min={0.05} max={1.5} step={0.01} slider onChange={(value) => update((current, id) => current.updateLight(id, { angle: value }))} />
+            <NumberRow label="Penumbra" value={light.penumbra} min={0} max={1} step={0.01} slider onChange={(value) => update((current, id) => current.updateLight(id, { penumbra: value }))} />
+          </> : null}
+          <ToggleRow label="Sombras" value={light.castShadow} onChange={(value) => update((current, id) => current.updateLight(id, { castShadow: value }))} />
+          <SelectRow label="Mapa de sombra" value={String(light.shadowMapSize)} options={[512, 1024, 2048, 4096].map((size) => ({ value: String(size), label: String(size) }))} onChange={(value) => update((current, id) => current.updateLight(id, { shadowMapSize: Number(value) }))} />
+          <NumberRow label="Bias" value={light.shadowBias} step={0.0001} onChange={(value) => update((current, id) => current.updateLight(id, { shadowBias: value }))} />
+          <NumberRow label="Normal bias" value={light.shadowNormalBias} step={0.005} onChange={(value) => update((current, id) => current.updateLight(id, { shadowNormalBias: value }))} />
+          <NumberRow label="Raio" value={light.shadowRadius} step={0.1} onChange={(value) => update((current, id) => current.updateLight(id, { shadowRadius: value }))} />
+        </Section>
+      ) : null}
+      {camera && show("Câmera") ? (
+        <Section title="Câmera">
+          <SelectRow label="Projeção" value={camera.projection} options={[{ value: "perspective", label: "Perspectiva" }, { value: "orthographic", label: "Ortográfica" }]} onChange={(value) => update((current, id) => current.updateCamera(id, { projection: value as typeof camera.projection }))} />
+          {camera.projection === "perspective" ? <NumberRow label="FOV" value={camera.fov} min={5} max={150} step={1} slider onChange={(value) => update((current, id) => current.updateCamera(id, { fov: value }))} /> : <NumberRow label="Altura ortográfica" value={camera.orthoSize} min={1} max={60} step={0.5} slider onChange={(value) => update((current, id) => current.updateCamera(id, { orthoSize: value }))} />}
+          <NumberRow label="Near" value={camera.near} step={0.01} onChange={(value) => update((current, id) => current.updateCamera(id, { near: Math.max(0.01, value) }))} />
+          <NumberRow label="Far" value={camera.far} step={1} onChange={(value) => update((current, id) => current.updateCamera(id, { far: Math.max(1, value) }))} />
+          <ToggleRow label="Câmera ativa" value={camera.active} onChange={(value) => update((current, id) => current.updateCamera(id, { active: value }))} />
+          <Action onClick={() => update((current, id) => current.setActiveCamera(id))}>Usar esta câmera no jogo</Action>
+        </Section>
+      ) : null}
+      {show("Física") ? (
+        <Section title="Física" defaultOpen={Boolean(node.body)}>
+          <ToggleRow label="Corpo rígido" value={Boolean(node.body?.enabled)} onChange={(value) => update((current, id) => current.updateBody(id, { enabled: value }))} />
+          {node.body?.enabled ? <>
+            <SelectRow label="Tipo" value={body.type} options={[{ value: "dynamic", label: "Dinâmico" }, { value: "static", label: "Estático" }, { value: "kinematic", label: "Cinematic" }]} onChange={(value) => update((current, id) => current.updateBody(id, { type: value as typeof body.type }))} />
+            <SelectRow label="Forma" value={body.shape} options={[{ value: "box", label: "Caixa" }, { value: "sphere", label: "Esfera" }, { value: "circle", label: "Círculo" }, { value: "plane", label: "Plano" }]} onChange={(value) => update((current, id) => current.updateBody(id, { shape: value as typeof body.shape }))} />
+            <NumberRow label="Massa" value={body.mass} min={0} max={100} step={0.1} slider onChange={(value) => update((current, id) => current.updateBody(id, { mass: value }))} />
+            <NumberRow label="Atrito" value={body.friction} min={0} max={1} step={0.01} slider onChange={(value) => update((current, id) => current.updateBody(id, { friction: value }))} />
+            <NumberRow label="Restituição" value={body.restitution} min={0} max={1} step={0.01} slider onChange={(value) => update((current, id) => current.updateBody(id, { restitution: value }))} />
+            <NumberRow label="Escala de gravidade" value={body.gravityScale} min={-2} max={3} step={0.05} slider onChange={(value) => update((current, id) => current.updateBody(id, { gravityScale: value }))} />
+            <NumberRow label="Amortecimento linear" value={body.linearDamping} min={0} max={1} step={0.01} slider onChange={(value) => update((current, id) => current.updateBody(id, { linearDamping: value }))} />
+            <NumberRow label="Amortecimento angular" value={body.angularDamping} min={0} max={1} step={0.01} slider onChange={(value) => update((current, id) => current.updateBody(id, { angularDamping: value }))} />
+            <NumberRow label="Deslocamento Y" value={body.offsetY} step={0.05} onChange={(value) => update((current, id) => current.updateBody(id, { offsetY: value }))} />
+            <ToggleRow label="Mostrar colisor" value={body.debug} onChange={(value) => update((current, id) => current.updateBody(id, { debug: value }))} />
+          </> : null}
+        </Section>
+      ) : null}
+      {particles && show("Partículas") ? (
+        <Section title="Partículas">
+          <NumberRow label="Quantidade" value={particles.count} step={1} onChange={(value) => update((current, id) => current.updateParticleComponent(id, { count: Math.max(1, Math.round(value)) }))} />
+          <ColorRow label="Cor" value={particles.color} onChange={(value) => update((current, id) => current.updateParticleComponent(id, { color: value }))} />
+          <NumberRow label="Tamanho" value={particles.size} min={0.01} max={1} step={0.01} slider onChange={(value) => update((current, id) => current.updateParticleComponent(id, { size: value }))} />
+          <NumberRow label="Velocidade" value={particles.speed} min={0} max={10} step={0.1} slider onChange={(value) => update((current, id) => current.updateParticleComponent(id, { speed: value }))} />
+          <NumberRow label="Dispersão" value={particles.spread} min={0.1} max={10} step={0.1} slider onChange={(value) => update((current, id) => current.updateParticleComponent(id, { spread: value }))} />
+          <NumberRow label="Vida" value={particles.lifetime} min={0.2} max={20} step={0.1} slider onChange={(value) => update((current, id) => current.updateParticleComponent(id, { lifetime: value }))} />
+          <NumberRow label="Gravidade" value={particles.gravity} min={-5} max={10} step={0.1} slider onChange={(value) => update((current, id) => current.updateParticleComponent(id, { gravity: value }))} />
+        </Section>
+      ) : null}
+      {audio && show("Áudio") ? (
+        <Section title="Áudio">
+          <SelectRow label="Clipe" value={audio.assetId ?? ""} options={[{ value: "", label: "Nenhum" }, ...audioAssets.map((item) => ({ value: item.id, label: item.name }))]} onChange={(value) => update((current, id) => current.updateAudioComponent(id, { assetId: value || null }))} />
+          <NumberRow label="Volume" value={audio.volume} min={0} max={1} step={0.01} slider onChange={(value) => update((current, id) => current.updateAudioComponent(id, { volume: value }))} />
+          <ToggleRow label="Repetir" value={audio.loop} onChange={(value) => update((current, id) => current.updateAudioComponent(id, { loop: value }))} />
+          <ToggleRow label="Tocar ao executar" value={audio.autoplay} onChange={(value) => update((current, id) => current.updateAudioComponent(id, { autoplay: value }))} />
+        </Section>
+      ) : null}
+      {show("Scripts") ? (
+        <Section title="Scripts" defaultOpen={node.scripts.length > 0}>
+          {node.scripts.length === 0 ? <p className="panel-empty">Nenhum script vinculado.</p> : null}
+          {node.scripts.map((ref) => {
+            const script = scripts.find((item) => item.id === ref.assetId);
+            if (!script) return null;
+            return (
+              <div key={ref.assetId} className="prop-row">
+                <span>{script.name}</span>
+                <div className="inline-actions">
+                  <button type="button" className={`mini-check${ref.enabled ? " is-on" : ""}`} onClick={() => update((current, id) => current.toggleNodeScript(id, ref.assetId, !ref.enabled))} aria-label="Ativar script"><span /></button>
+                  <button type="button" className="panel-close" onClick={() => update((current, id) => current.removeScriptFromNode(id, ref.assetId))} aria-label="Remover script"><IconTrash size={13} /></button>
+                </div>
+              </div>
+            );
+          })}
+          {available.length > 0 ? (
+            <div className="prop-row">
+              <span>Adicionar</span>
+              <select className="prop-select" value="" onChange={(event) => { if (event.target.value) update((current, id) => current.addScriptToNode(id, event.target.value)); }}>
+                <option value="">Selecionar script...</option>
+                {available.map((script) => <option key={script.id} value={script.id}>{script.name}</option>)}
+              </select>
+            </div>
           ) : null}
+        </Section>
+      ) : null}
+      {show("Avançado") ? (
+        <Section title="Avançado" defaultOpen={false}>
+          <div className="prop-row"><span>ID</span><code className="prop-code">{node.id}</code></div>
+          <div className="prop-row"><span>Tipo</span><code className="prop-code">{node.type}</code></div>
+          <ToggleRow label="Visível" value={selection.visible} onChange={(value) => update((current, id) => current.setNodeVisible(id, value))} />
+        </Section>
+      ) : null}
+    </>
+  );
+}
+
+function AssetInspector({ selection, engine, locked, lastNodeId, onRefresh }: { selection: Extract<StudioSelection, { kind: "asset" }>; engine: GameEngine | null; locked: boolean; lastNodeId: string | null; onRefresh: () => void }) {
+  if (!engine) return null;
+  const asset = engine.getAsset<Record<string, unknown>>(selection.assetKind, selection.id);
+  if (!asset) return <p className="panel-empty">Recurso não encontrado.</p>;
+  const assets = engine.getAssets();
+  const name = String(asset.name ?? selection.id);
+  const apply = (fn: () => void) => { if (!locked) { fn(); onRefresh(); } };
+
+  if (selection.assetKind === "textures") {
+    const texture = asset as unknown as TextureAsset;
+    return (
+      <>
+        <Section title="Textura">
+          <div className="texture-preview"><img src={texture.dataUrl} alt={texture.name} /></div>
+          <div className="prop-row"><span>Dimensões</span><code className="prop-code">{texture.width} × {texture.height}</code></div>
+          <SelectRow label="Wrap" value={texture.wrap} options={[{ value: "repeat", label: "Repetir" }, { value: "clamp", label: "Fixar" }, { value: "mirror", label: "Espelhar" }]} onChange={(value) => apply(() => engine.updateTextureAsset(texture.id, { wrap: value as TextureAsset["wrap"] }))} />
+          <SelectRow label="Filtro" value={texture.filter} options={[{ value: "linear", label: "Linear" }, { value: "nearest", label: "Nearest" }]} onChange={(value) => apply(() => engine.updateTextureAsset(texture.id, { filter: value as TextureAsset["filter"] }))} />
+          <NumberRow label="Repetir X" value={texture.repeatX} step={0.1} onChange={(value) => apply(() => engine.updateTextureAsset(texture.id, { repeatX: value }))} />
+          <NumberRow label="Repetir Y" value={texture.repeatY} step={0.1} onChange={(value) => apply(() => engine.updateTextureAsset(texture.id, { repeatY: value }))} />
+          <Action onClick={() => apply(() => { const id = engine.createMaterial(`Material ${texture.name}`); engine.updateMaterialAsset(id, { textureId: texture.id }); })}>Criar material com esta textura</Action>
+        </Section>
+        <Section title="Origem" defaultOpen={false}>
+          <div className="prop-row"><span>Gerada</span><code className="prop-code">{texture.generator ? texture.generator.kind : "arquivo"}</code></div>
+          <Action danger onClick={() => apply(() => engine.deleteTexture(texture.id))}>Excluir textura</Action>
+        </Section>
+      </>
+    );
+  }
+
+  if (selection.assetKind === "materials") {
+    const material = asset as unknown as MaterialAsset;
+    return (
+      <>
+        <Section title="Material">
+          <SelectRow label="Modelo" value={material.kind} options={[{ value: "pbr", label: "PBR (Standard)" }, { value: "toon", label: "Toon (cel)" }, { value: "unlit", label: "Unlit" }, { value: "shader", label: "Shader" }]} onChange={(value) => apply(() => engine.updateMaterialAsset(material.id, { kind: value as MaterialAsset["kind"] }))} />
+          <ColorRow label="Cor" value={material.color} onChange={(value) => apply(() => engine.updateMaterialAsset(material.id, { color: value }))} />
+          <NumberRow label="Metalness" value={material.metalness} min={0} max={1} step={0.01} slider onChange={(value) => apply(() => engine.updateMaterialAsset(material.id, { metalness: value }))} />
+          <NumberRow label="Roughness" value={material.roughness} min={0} max={1} step={0.01} slider onChange={(value) => apply(() => engine.updateMaterialAsset(material.id, { roughness: value }))} />
+          <ColorRow label="Emissivo" value={material.emissive} onChange={(value) => apply(() => engine.updateMaterialAsset(material.id, { emissive: value }))} />
+          <NumberRow label="Intensidade emissiva" value={material.emissiveIntensity} min={0} max={5} step={0.05} slider onChange={(value) => apply(() => engine.updateMaterialAsset(material.id, { emissiveIntensity: value }))} />
+          <NumberRow label="Opacidade" value={material.opacity} min={0} max={1} step={0.01} slider onChange={(value) => apply(() => engine.updateMaterialAsset(material.id, { opacity: value, transparent: value < 1 }))} />
+          <ToggleRow label="Transparente" value={material.transparent} onChange={(value) => apply(() => engine.updateMaterialAsset(material.id, { transparent: value }))} />
+          <ToggleRow label="Wireframe" value={material.wireframe} onChange={(value) => apply(() => engine.updateMaterialAsset(material.id, { wireframe: value }))} />
+          <SelectRow label="Lado" value={material.side} options={[{ value: "front", label: "Frente" }, { value: "back", label: "Trás" }, { value: "double", label: "Duplo" }]} onChange={(value) => apply(() => engine.updateMaterialAsset(material.id, { side: value as MaterialAsset["side"] }))} />
+          <ToggleRow label="Flat shading" value={material.flatShading} onChange={(value) => apply(() => engine.updateMaterialAsset(material.id, { flatShading: value }))} />
+          <SelectRow label="Textura" value={material.textureId ?? ""} options={[{ value: "", label: "Nenhuma" }, ...assets.textures.map((texture) => ({ value: texture.id, label: texture.name }))]} onChange={(value) => apply(() => engine.updateMaterialAsset(material.id, { textureId: value || null }))} />
+          {material.kind === "shader" ? <SelectRow label="Shader" value={material.shaderId ?? ""} options={[{ value: "", label: "Nenhum" }, ...assets.shaders.map((shader) => ({ value: shader.id, label: shader.name }))]} onChange={(value) => apply(() => engine.updateMaterialAsset(material.id, { shaderId: value || null }))} /> : null}
+          {lastNodeId ? <Action onClick={() => apply(() => engine.setNodeMaterial(lastNodeId, material.id))}>Aplicar ao nó selecionado anteriormente</Action> : null}
+        </Section>
+        <Section title="Avançado" defaultOpen={false}>
+          <div className="prop-row"><span>ID</span><code className="prop-code">{name}</code></div>
+          <Action danger onClick={() => apply(() => engine.deleteMaterial(material.id))}>Excluir material</Action>
+        </Section>
+      </>
+    );
+  }
+
+  if (selection.assetKind === "shaders") {
+    const shader = asset as unknown as ShaderAsset;
+    return (
+      <>
+        <Section title="Shader">
+          <div className="prop-row"><span>Estado</span><code className={`prop-code${shader.compileError ? " is-error" : ""}`}>{shader.compileError ? "Erro" : "OK"}</code></div>
+          <TextArea label="Vertex" value={shader.vertex} rows={7} onChange={(value) => apply(() => engine.updateShaderAsset(shader.id, { vertex: value }))} />
+          <TextArea label="Fragment" value={shader.fragment} rows={10} onChange={(value) => apply(() => engine.updateShaderAsset(shader.id, { fragment: value }))} />
+          {shader.uniforms.map((uniform, index) => (
+            <div key={`${uniform.name}-${index}`} className="prop-row">
+              <span>{uniform.name}</span>
+              {uniform.type === "color" ? <div className="color-field"><input type="color" value={String(uniform.value)} onChange={(event) => apply(() => engine.updateShaderAsset(shader.id, { uniforms: shader.uniforms.map((item, itemIndex) => itemIndex === index ? { ...item, value: event.target.value } : item) }))} /><code>{String(uniform.value).toUpperCase()}</code></div> : <input className="plain-number prop-text" value={String(uniform.value)} onChange={(event) => apply(() => engine.updateShaderAsset(shader.id, { uniforms: shader.uniforms.map((item, itemIndex) => itemIndex === index ? { ...item, value: uniform.type === "float" ? Number(event.target.value) : event.target.value } : item) }))} />}
+            </div>
+          ))}
+          {shader.compileError ? <pre className="shader-error">{shader.compileError}</pre> : null}
+          <Action onClick={() => apply(() => engine.compileShader(shader.id))}>Compilar shader</Action>
+          <Action onClick={() => apply(() => { const id = engine.createMaterial(`Material ${shader.name}`); engine.updateMaterialAsset(id, { kind: "shader", shaderId: shader.id }); })}>Criar material com este shader</Action>
+        </Section>
+        <Section title="Avançado" defaultOpen={false}><Action danger onClick={() => apply(() => engine.deleteShader(shader.id))}>Excluir shader</Action></Section>
+      </>
+    );
+  }
+
+  if (selection.assetKind === "scripts") {
+    const script = asset as unknown as { id: string; name: string; code: string; compileError: string | null };
+    return (
+      <>
+        <Section title="Script">
+          <div className="prop-row"><span>Estado</span><code className={`prop-code${script.compileError ? " is-error" : ""}`}>{script.compileError ? "Erro" : "OK"}</code></div>
+          <TextArea label="Código" value={script.code} rows={18} onChange={(value) => apply(() => engine.updateScriptAsset(script.id, { code: value }))} />
+          {script.compileError ? <pre className="shader-error">{script.compileError}</pre> : null}
+          {lastNodeId ? <Action onClick={() => apply(() => engine.addScriptToNode(lastNodeId, script.id))}>Vincular ao nó anterior</Action> : null}
+        </Section>
+        <Section title="Avançado" defaultOpen={false}><Action danger onClick={() => apply(() => engine.deleteScript(script.id))}>Excluir script</Action></Section>
+      </>
+    );
+  }
+
+  if (selection.assetKind === "models") {
+    return (
+      <>
+        <Section title="Modelo">
+          <div className="prop-row"><span>Arquivo</span><code className="prop-code">{String((asset as { fileName?: string }).fileName ?? "—")}</code></div>
+          <Action onClick={() => apply(() => { engine.addModelNode(selection.id); })}>Criar nó com este modelo</Action>
+        </Section>
+        <Section title="Avançado" defaultOpen={false}><Action danger onClick={() => apply(() => engine.deleteModel(selection.id))}>Excluir modelo</Action></Section>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <Section title="Áudio">
+        <div className="prop-row"><span>Arquivo</span><code className="prop-code">{String((asset as { fileName?: string }).fileName ?? "—")}</code></div>
+        <Action onClick={() => apply(() => { engine.addAudioNode(); })}>Criar nó de áudio</Action>
+      </Section>
+      <Section title="Avançado" defaultOpen={false}><Action danger onClick={() => apply(() => engine.deleteAudioAsset(selection.id))}>Excluir áudio</Action></Section>
+    </>
+  );
+}
+
+/* --------------------------------------------------------- performance */
+
+export function PerformancePanel({ stats, onClose }: { stats: StatsView | null; onClose: () => void }) {
+  const [history, setHistory] = useState<number[]>([]);
+  useEffect(() => {
+    if (stats) setHistory((current) => [...current.slice(-59), Math.min(stats.fps, 144)]);
+  }, [stats]);
+  const width = 260;
+  const height = 52;
+  const points = history.map((fps, index) => `${(index / Math.max(history.length - 1, 1)) * width},${height - (fps / 144) * height}`).join(" ");
+  return (
+    <section className="studio-panel performance">
+      <header className="studio-panel__header"><h2>Desempenho</h2><button type="button" className="panel-close" onClick={onClose} aria-label="Fechar painel Desempenho"><IconClose size={15} /></button></header>
+      <div className="perf__fps"><span className="perf__value">{stats?.fps ?? 0}</span><span className="perf__max">/ 144</span></div>
+      <div className="perf__graph">
+        <span className="perf__axis perf__axis--top">144</span><span className="perf__axis perf__axis--mid">72</span><span className="perf__axis perf__axis--bottom">0</span>
+        <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none">
+          <defs><linearGradient id="perf-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#42d17a" stopOpacity="0.34" /><stop offset="1" stopColor="#42d17a" stopOpacity="0" /></linearGradient></defs>
+          {history.length > 1 ? <><polygon points={`0,${height} ${points} ${width},${height}`} fill="url(#perf-fill)" /><polyline points={points} fill="none" stroke="#42d17a" strokeWidth="1.6" vectorEffect="non-scaling-stroke" /></> : null}
         </svg>
       </div>
-
       <div className="perf__rows">
-        <div className="perf__row">
-          <span>CPU</span>
-          <div className="perf__bar">
-            <span style={{ width: `${Math.min(100, ((stats?.cpuMs ?? 0) / 16.7) * 100)}%` }} />
-          </div>
-          <em>{stats?.cpuMs ?? 0} ms</em>
-        </div>
-        <div className="perf__row">
-          <span>GPU</span>
-          <div className="perf__bar">
-            <span style={{ width: `${Math.min(100, ((stats?.gpuMs ?? 0) / 16.7) * 100)}%` }} />
-          </div>
-          <em>{stats?.gpuMs ?? 0} ms</em>
-        </div>
-        <div className="perf__memory">
-          <span>Uso de Memória</span>
-          <em>
-            {stats?.memoryUsed ?? 0} MB / {(stats?.memoryTotal ?? 2048) / 1024} GB
-          </em>
-        </div>
+        <div className="perf__row"><span>CPU</span><div className="perf__bar"><span style={{ width: `${Math.min(100, ((stats?.cpuMs ?? 0) / 16.7) * 100)}%` }} /></div><em>{stats?.cpuMs ?? 0} ms</em></div>
+        <div className="perf__row"><span>Draws</span><div className="perf__bar"><span style={{ width: `${Math.min(100, ((stats?.drawCalls ?? 0) / 300) * 100)}%` }} /></div><em>{stats?.drawCalls ?? 0}</em></div>
+        <div className="perf__row"><span>Triângulos</span><div className="perf__bar"><span style={{ width: `${Math.min(100, ((stats?.triangles ?? 0) / 500000) * 100)}%` }} /></div><em>{formatNumber(stats?.triangles ?? 0)}</em></div>
+        <div className="perf__memory"><span>Geometrias / texturas</span><em>{stats?.memoryUsed ?? 0} / {stats?.memoryTotal ?? 0}</em></div>
       </div>
     </section>
   );
 }
 
-/* ---------------- Status bar ---------------- */
+function formatNumber(value: number): string {
+  return value >= 1000 ? `${(value / 1000).toFixed(1)}k` : String(value);
+}
 
-export function StudioStatusBar({
-  status,
-  tone,
-  sceneName,
-  renderer,
-}: {
-  status: string;
-  tone: "ready" | "playing" | "paused";
-  sceneName: string;
-  renderer: string;
-}) {
+export function StudioStatusBar({ status, tone, sceneName, workspace, renderer }: { status: string; tone: "ready" | "playing" | "paused"; sceneName: string; workspace: string; renderer: string }) {
   return (
     <footer className="studio-status">
       <span className={`studio-status__dot studio-status__dot--${tone}`} />
       <span className="studio-status__label">{status}</span>
-      <div className="studio-status__right">
-        <span>{sceneName}</span>
-        <span>3D</span>
-        <span>{renderer}</span>
-        <span>v1.0.0</span>
-      </div>
+      <div className="studio-status__right"><span>{sceneName}</span><span>{workspace.toUpperCase()}</span><span>{renderer}</span><span>v1.0.0</span></div>
     </footer>
   );
 }
