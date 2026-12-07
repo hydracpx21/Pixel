@@ -1,0 +1,6 @@
+node_modules/
+dist/
+.openhands/
+*.local
+.DS_Store
+*.tsbuildinfo
