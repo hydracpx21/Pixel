@@ -2,10 +2,14 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "@fontsource-variable/inter";
 import App from "./App";
+import { PIXEL_PLATFORM } from "./platform";
 import "./styles.css";
 import "./studio.css";
 
-createRoot(document.getElementById("root")!).render(
+const root = document.getElementById("root")!;
+root.dataset.platform = PIXEL_PLATFORM;
+
+createRoot(root).render(
   <StrictMode>
     <App />
   </StrictMode>,
