@@ -610,15 +610,29 @@ export function StudioView({ project, onExit, onNewProject, onThumbnail }: Studi
     setDropActive(false);
     const current = engine();
     if (!current) return;
+    const selected = current.getSelection();
+    const selectedNodeId = selected?.kind === "node" ? selected.node.id : null;
+    const targetNodeId = current.pickNodeAt(event.clientX, event.clientY) ?? selectedNodeId;
+    const applyTexture = (textureId: string) => {
+      if (!targetNodeId) return false;
+      const target = current.getSceneNodes().find((node) => node.id === targetNodeId);
+      if (target?.ui && (target.ui.kind === "image" || target.ui.kind === "sprite" || target.ui.kind === "animation2d")) {
+        current.updateUI(targetNodeId, { textureId });
+        current.selectNode(targetNodeId);
+        return true;
+      }
+      return current.applyTextureToNode(targetNodeId, textureId);
+    };
     const assetPayload = event.dataTransfer.getData("application/x-pixel-asset");
     if (assetPayload) {
       try {
         const payload = JSON.parse(assetPayload) as { kind: string; id: string };
         if (payload.kind === "models") current.addModelNode(payload.id);
         else if (payload.kind === "textures") {
-          const selected = current.getSelection();
-          if (selected?.kind === "node" && selected.node.ui && (selected.node.ui.kind === "image" || selected.node.ui.kind === "sprite" || selected.node.ui.kind === "animation2d")) {
-            current.updateUI(selected.node.id, { textureId: payload.id });
+          if (applyTexture(payload.id)) notify("Textura aplicada");
+          else if (current.getWorkspace() === "3d") {
+            notify("Arraste a textura sobre um modelo 3D para aplicá-la");
+            return;
           } else {
             const id = current.addUI("image");
             current.updateUI(id, { textureId: payload.id });
@@ -626,9 +640,8 @@ export function StudioView({ project, onExit, onNewProject, onThumbnail }: Studi
         } else if (payload.kind === "audio") {
           const id = current.addAudioNode();
           current.updateAudioComponent(id, { assetId: payload.id, autoplay: false });
-        } else if (payload.kind === "materials") {
-          const selected = current.getSelection();
-          if (selected?.kind === "node") current.setNodeMaterial(selected.node.id, payload.id);
+        } else if (payload.kind === "materials" && targetNodeId) {
+          current.setNodeMaterial(targetNodeId, payload.id);
         }
         refresh();
         return;
@@ -642,7 +655,15 @@ export function StudioView({ project, onExit, onNewProject, onThumbnail }: Studi
       return;
     }
     const image = files.find((file) => file.type.startsWith("image/"));
-    if (image) { await current.importTexture(image); refresh(); return; }
+    if (image) {
+      const textureId = await current.importTexture(image);
+      if (textureId) {
+        if (applyTexture(textureId)) notify("Textura aplicada");
+        else if (current.getWorkspace() === "3d") notify("Textura importada. Arraste sobre um modelo 3D para aplicá-la");
+      }
+      refresh();
+      return;
+    }
     const audio = files.find((file) => file.type.startsWith("audio/"));
     if (audio) { await current.importAudio(audio); refresh(); return; }
     const json = files.find((file) => file.name.endsWith(".json"));

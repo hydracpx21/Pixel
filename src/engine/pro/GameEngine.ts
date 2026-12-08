@@ -3654,6 +3654,87 @@ export class GameEngine {
     else if (data?.sprite) this.updateSprite(id, { materialId });
   }
 
+  pickNodeAt(clientX: number, clientY: number): string | null {
+    const rect = this.canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const pointer = new THREE.Vector2(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    const camera = this.getWorkspace() === "2d" ? this.editor2D : this.editor3D;
+    camera.updateMatrixWorld();
+    const raycaster = new THREE.Raycaster();
+    raycaster.setFromCamera(pointer, camera);
+    const objects: THREE.Object3D[] = [];
+    const owners = new Map<THREE.Object3D, string>();
+    this.records.forEach((record) => {
+      if (!record.object.visible) return;
+      objects.push(record.object);
+      owners.set(record.object, record.data.id);
+    });
+    for (const hit of raycaster.intersectObjects(objects, true)) {
+      let object: THREE.Object3D | null = hit.object;
+      while (object) {
+        const id = owners.get(object);
+        if (id) return id;
+        object = object.parent;
+      }
+    }
+    return null;
+  }
+
+  applyTextureToNode(nodeId: string, textureId: string): boolean {
+    const texture = this.project.assets.textures.find((item) => item.id === textureId);
+    if (!texture) return false;
+    const nodes = this.activeScene.nodes;
+    let target = nodes.find((node) => node.id === nodeId);
+    if (target && !target.mesh && !target.sprite) {
+      const pending = [...target.children];
+      while (pending.length > 0) {
+        const child = nodes.find((node) => node.id === pending.shift());
+        if (!child) continue;
+        if (child.mesh || child.sprite) {
+          target = child;
+          break;
+        }
+        pending.push(...child.children);
+      }
+    }
+    if (!target?.mesh && !target?.sprite) return false;
+    const component = target.mesh ?? target.sprite;
+    if (!component) return false;
+    const current = component.materialId
+      ? this.project.assets.materials.find((material) => material.id === component.materialId) ?? null
+      : null;
+    const usage = current
+      ? nodes.filter((node) => node.mesh?.materialId === current.id || node.sprite?.materialId === current.id).length
+      : 0;
+    this.pushHistory();
+    if (!current || usage > 1) {
+      const base = current ?? DEFAULT_MATERIAL;
+      const material: MaterialAsset = {
+        ...base,
+        id: uid(),
+        name: this.uniqueAssetName("materials", `${target.name} (textura)`),
+        textureId,
+        kind: base.kind === "shader" ? "pbr" : base.kind,
+        shaderId: base.kind === "shader" ? null : base.shaderId,
+      };
+      this.project.assets.materials.push(material);
+      if (target.mesh) target.mesh.materialId = material.id;
+      else if (target.sprite) target.sprite.materialId = material.id;
+      this.refreshNodeMaterial(target.id);
+    } else {
+      current.textureId = textureId;
+      this.refreshMaterialUsage(current.id);
+    }
+    this.selectNode(target.id);
+    this.emitAssets();
+    this.log(`Textura aplicada em ${target.name}: ${texture.name}`, "info");
+    this.queueSave();
+    return true;
+  }
+
   setModelScript(modelId: string, scriptId: string, attached: boolean): void {
     const model = this.project.assets.models.find((item) => item.id === modelId);
     const script = this.project.assets.scripts.find((item) => item.id === scriptId);
@@ -3980,7 +4061,7 @@ export class GameEngine {
     return asset.id;
   }
 
-  async importTexture(file: File): Promise<void> {
+  async importTexture(file: File): Promise<string | null> {
     try {
       const dataUrl = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
@@ -4007,8 +4088,10 @@ export class GameEngine {
       this.selectAsset("textures", asset.id);
       this.log(`Textura importada: ${asset.name} (${asset.width}×${asset.height})`, "info");
       this.queueSave();
+      return asset.id;
     } catch (error) {
       this.log(`Falha ao importar textura: ${(error as Error).message}`, "error");
+      return null;
     }
   }
 
