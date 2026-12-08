@@ -477,6 +477,7 @@ function NodeInspector({
           <SelectRow label="Material" value={mesh.materialId ?? ""} options={[{ value: "", label: "Padrão" }, ...materials.map((material) => ({ value: material.id, label: material.name }))]} onChange={(value) => update((current, id) => current.setNodeMaterial(id, value || null))} />
           <ToggleRow label="Projeta sombra" value={mesh.castShadow} onChange={(value) => update((current, id) => current.updateMesh(id, { castShadow: value }))} />
           <ToggleRow label="Recebe sombra" value={mesh.receiveShadow} onChange={(value) => update((current, id) => current.updateMesh(id, { receiveShadow: value }))} />
+          <Action onClick={() => update((current, id) => current.updateBody(id, { enabled: true, type: node.body?.type ?? "static", shape: "box" }))}>{node.body?.enabled ? "Recalcular colisor da malha" : "Adicionar colisão à malha"}</Action>
         </Section>
       ) : null}
       {sprite && show("Sprite") ? (

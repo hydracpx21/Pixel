@@ -179,7 +179,7 @@ export function StudioView({ project, onExit, onNewProject }: StudioViewProps) {
   const [compact, setCompact] = useState(isCompactViewport);
   const [panels, setPanels] = useState(() => {
     const compactViewport = isCompactViewport();
-    return { left: !compactViewport, right: !compactViewport, dock: !compactViewport };
+    return { left: !compactViewport, right: !compactViewport, dock: false };
   });
   const [panelSizes, setPanelSizes] = useState(() => {
     try {
@@ -369,7 +369,7 @@ export function StudioView({ project, onExit, onNewProject }: StudioViewProps) {
     const query = window.matchMedia("(max-width: 820px)");
     const apply = () => {
       setCompact(query.matches);
-      setPanels({ left: !query.matches, right: !query.matches, dock: !query.matches });
+      setPanels({ left: !query.matches, right: !query.matches, dock: false });
     };
     query.addEventListener("change", apply);
     return () => query.removeEventListener("change", apply);
@@ -605,7 +605,7 @@ export function StudioView({ project, onExit, onNewProject }: StudioViewProps) {
   };
 
   const resetLayout = () => {
-    setPanels({ left: true, right: true, dock: true });
+    setPanels({ left: true, right: true, dock: false });
     setPanelSizes({ left: 300, right: 300, dock: 288 });
     notify("Layout restaurado");
   };
@@ -639,9 +639,6 @@ export function StudioView({ project, onExit, onNewProject }: StudioViewProps) {
         { label: "Exportar projeto JSON", action: () => engine()?.exportProject() },
         "sep",
         { label: "Importar modelo 3D…", action: () => modelInputRef.current?.click() },
-        { label: "Importar skybox…", action: () => skyboxInputRef.current?.click() },
-        { label: "Importar textura…", action: () => textureInputRef.current?.click() },
-        { label: "Importar áudio…", action: () => audioInputRef.current?.click() },
         "sep",
         { label: "Voltar ao Project Manager", action: onExit },
       ],
