@@ -577,6 +577,7 @@ function AssetInspector({ selection, engine, locked, lastNodeId, onRefresh }: { 
           </> : null}
           {model.animations && model.animations.length > 0 ? <div className="prop-row"><span>Animações</span><code className="prop-code">{model.animations.join(", ")}</code></div> : null}
           <Action onClick={() => apply(() => { engine.addModelNode(selection.id); })}>Criar nó com este modelo</Action>
+          <Action onClick={() => apply(() => { engine.setSceneSettings({ skybox: { ...engine.getSceneSettings().skybox, enabled: true, modelAssetId: model.id } }); })}>Usar como skybox</Action>
         </Section>
         <Section title="Scripts do modelo" defaultOpen={Boolean(model.scripts?.length)}>
           <p className="panel-empty">Scripts anexados aqui são copiados para cada nó criado com este modelo.</p>

@@ -3978,3 +3978,43 @@ body.is-resizing-panels .studio-dock__resizer {
   background: #1b1b24;
   color: #a9c8f2;
 }
+
+/* ---------- skybox settings ---------- */
+
+.skybox-group {
+  border-color: #263a52;
+  background: #0f1620;
+}
+
+.skybox-group__import {
+  width: 100%;
+  margin: 8px 0 4px;
+  padding: 8px 10px;
+  border: 1px solid #2d4160;
+  border-radius: 7px;
+  background: #142033;
+  color: #9dcaff;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.skybox-group__import:hover {
+  border-color: #3b5f8e;
+  background: #1a2b43;
+}
+
+.skybox-group__note {
+  margin: 8px 0 0;
+  color: #7f92ac;
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.menu-dropdown__item small {
+  color: #6f7f96;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}

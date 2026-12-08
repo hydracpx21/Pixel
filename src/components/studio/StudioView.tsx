@@ -144,6 +144,7 @@ export function StudioView({ project, onExit, onNewProject }: StudioViewProps) {
   const engineRef = useRef<GameEngine | null>(null);
   const importRef = useRef<HTMLInputElement>(null);
   const modelInputRef = useRef<HTMLInputElement>(null);
+  const skyboxInputRef = useRef<HTMLInputElement>(null);
   const textureInputRef = useRef<HTMLInputElement>(null);
   const audioInputRef = useRef<HTMLInputElement>(null);
   const [, setReady] = useState(false);
@@ -523,6 +524,7 @@ export function StudioView({ project, onExit, onNewProject }: StudioViewProps) {
         { label: "Exportar projeto JSON", action: () => engine()?.exportProject() },
         "sep",
         { label: "Importar modelo 3D…", action: () => modelInputRef.current?.click() },
+        { label: "Importar skybox…", action: () => skyboxInputRef.current?.click() },
         { label: "Importar textura…", action: () => textureInputRef.current?.click() },
         { label: "Importar áudio…", action: () => audioInputRef.current?.click() },
         "sep",
@@ -633,6 +635,7 @@ export function StudioView({ project, onExit, onNewProject }: StudioViewProps) {
     <div className={`studio${compact ? " studio--compact" : ""}`}>
       <input ref={importRef} type="file" accept=".json,application/json" style={{ display: "none" }} onChange={(event) => { const file = event.target.files?.[0]; if (file) importProject(file); event.target.value = ""; }} />
       <input ref={textureInputRef} type="file" accept="image/*" style={{ display: "none" }} onChange={(event) => { const file = event.target.files?.[0]; if (file) void engine()?.importTexture(file).then(refresh); event.target.value = ""; }} />
+      <input id="skybox-file-input" ref={skyboxInputRef} type="file" multiple accept=".fbx,.obj,.dae,.gltf,.glb,.stl,.mtl,.bin,model/gltf-binary,model/gltf+json" style={{ display: "none" }} onChange={(event) => { const files = Array.from(event.target.files ?? []); const current = engine(); if (files.length > 0 && current) void current.importSkybox(files).then(refresh); event.target.value = ""; }} />
       <input ref={audioInputRef} type="file" accept="audio/*" style={{ display: "none" }} onChange={(event) => { const file = event.target.files?.[0]; if (file) void engine()?.importAudio(file).then(refresh); event.target.value = ""; }} />
       <input
         ref={modelInputRef}
@@ -741,6 +744,14 @@ export function StudioView({ project, onExit, onNewProject }: StudioViewProps) {
                   {ADD_ITEMS.map((item) => (
                     <button key={item.primitive} type="button" className="menu-dropdown__item" onClick={() => { addMesh(item.primitive); setMoreMenu(false); }}><span>{item.label}</span></button>
                   ))}
+                  {(engine()?.getAssets().models ?? []).length > 0 ? (
+                    <>
+                      <div className="menu-dropdown__sep" />
+                      {(engine()?.getAssets().models ?? []).map((model) => (
+                        <button key={model.id} type="button" className="menu-dropdown__item" onClick={() => { engine()?.addModelNode(model.id); setMoreMenu(false); refresh(); }}><span>{model.name}</span><small>Modelo</small></button>
+                      ))}
+                    </>
+                  ) : null}
                   <div className="menu-dropdown__sep" />
                   <button type="button" className="menu-dropdown__item" onClick={() => { addFromPanel("group"); setMoreMenu(false); }}><span>Grupo</span></button>
                   <button type="button" className="menu-dropdown__item" onClick={() => { engine()?.addLight("directional"); setMoreMenu(false); }}><span>Luz</span></button>
@@ -876,7 +887,7 @@ export function StudioView({ project, onExit, onNewProject }: StudioViewProps) {
                 <div className="about-studio__meta"><span>Versão 1.0.0</span><span>{rendererName}</span><span>Three.js r187</span></div>
               </div>
             ) : dialog === "settings" ? (
-              <SettingsDialog engine={engine()} scene={sceneSettings} render={renderSettings} onRefresh={refresh} />
+              <SettingsDialog engine={engine()} scene={sceneSettings} render={renderSettings} onRefresh={refresh} onImportSkybox={() => skyboxInputRef.current?.click()} />
             ) : dialog === "scenes" ? (
               <SceneManagerDialog engine={engine()} onRefresh={refresh} onClose={() => setDialog(null)} />
             ) : (
@@ -987,7 +998,7 @@ function applySkyPreset(
   setScene({ sky: { ...scene.sky, ...selected.sky }, weather: { ...scene.weather, ...selected.weather } });
 }
 
-function SettingsDialog({ engine, scene, render, onRefresh }: { engine: GameEngine | null; scene: SceneSettings | null; render: RenderSettings | null; onRefresh: () => void }) {
+function SettingsDialog({ engine, scene, render, onRefresh, onImportSkybox }: { engine: GameEngine | null; scene: SceneSettings | null; render: RenderSettings | null; onRefresh: () => void; onImportSkybox: () => void }) {
   if (!engine || !scene || !render) return <p className="panel-empty">Carregando...</p>;
   const setScene = (patch: Partial<SceneSettings>) => { engine.setSceneSettings(patch); onRefresh(); };
   const setRender = (patch: Partial<RenderSettings>) => { engine.setRenderSettings(patch); onRefresh(); };
@@ -1019,6 +1030,21 @@ function SettingsDialog({ engine, scene, render, onRefresh }: { engine: GameEngi
       <section className="settings-wide">
         <h3>Atmosfera 3D</h3>
         <div className="sky-controls">
+          <div className="sky-group skybox-group">
+            <h4>Skybox</h4>
+            <div className="prop-row"><span>Ativo</span><button type="button" role="switch" aria-checked={scene.skybox.enabled} className={`toggle toggle--sm${scene.skybox.enabled ? " is-on" : ""}`} onClick={() => setScene({ skybox: { ...scene.skybox, enabled: !scene.skybox.enabled } })} disabled={!scene.skybox.modelAssetId}><span className="toggle__thumb" /></button></div>
+            <div className="prop-row"><span>Modelo</span><select className="prop-select" value={scene.skybox.modelAssetId ?? ""} onChange={(event) => { const modelAssetId = event.target.value || null; setScene({ skybox: { ...scene.skybox, modelAssetId, enabled: Boolean(modelAssetId) } }); }}>
+              <option value="">Nenhum</option>
+              {(engine?.getAssets().models ?? []).map((model) => <option key={model.id} value={model.id}>{model.name}</option>)}
+            </select></div>
+            <button type="button" className="ghost-btn skybox-group__import" onClick={onImportSkybox}>{scene.skybox.modelAssetId ? "Substituir skybox…" : "Importar skybox…"}</button>
+            {scene.skybox.modelAssetId ? <>
+              <div className="prop-row"><span>Rotação</span><div className="sky-inline"><input className="sky-range" type="range" min={0} max={360} step={1} value={scene.skybox.rotation} onChange={(event) => setScene({ skybox: { ...scene.skybox, rotation: Number(event.target.value) } })} /><code>{Math.round(scene.skybox.rotation)}°</code></div></div>
+              <div className="prop-row"><span>Intensidade</span><input type="number" className="plain-number" min={0} max={3} step={0.05} value={scene.skybox.intensity} onChange={(event) => setScene({ skybox: { ...scene.skybox, intensity: Number(event.target.value) } })} /></div>
+              <p className="skybox-group__note">O skybox substitui o céu procedural. Ele não é adicionado como objeto da cena.</p>
+            </> : <p className="skybox-group__note">Importe um modelo GLB/GLTF de skybox ou escolha um modelo já importado.</p>}
+          </div>
+
           <div className="sky-group">
             <h4>Céu e ciclo</h4>
             <div className="prop-row"><span>Atmosfera</span><button type="button" role="switch" aria-checked={scene.sky.enabled} className={`toggle toggle--sm${scene.sky.enabled ? " is-on" : ""}`} onClick={() => setScene({ sky: { ...scene.sky, enabled: !scene.sky.enabled } })}><span className="toggle__thumb" /></button></div>

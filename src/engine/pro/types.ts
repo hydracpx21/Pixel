@@ -293,6 +293,13 @@ export interface SkySettings {
   haze: number;
 }
 
+export interface SkyboxSettings {
+  enabled: boolean;
+  modelAssetId: string | null;
+  rotation: number;
+  intensity: number;
+}
+
 export interface WeatherSettings {
   mode: WeatherMode;
   intensity: number;
@@ -317,6 +324,7 @@ export interface SceneSettings {
   physicsIterations: number;
   cameraPreview: boolean;
   sky: SkySettings;
+  skybox: SkyboxSettings;
   weather: WeatherSettings;
 }
 
@@ -479,6 +487,13 @@ export const DEFAULT_SKY: SkySettings = {
   cloudHeight: 120,
   cloudThickness: 54,
   haze: 0.22,
+};
+
+export const DEFAULT_SKYBOX: SkyboxSettings = {
+  enabled: false,
+  modelAssetId: null,
+  rotation: 0,
+  intensity: 1,
 };
 
 export const DEFAULT_WEATHER: WeatherSettings = {

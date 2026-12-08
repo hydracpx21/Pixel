@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import {
   DEFAULT_SKY,
+  DEFAULT_SKYBOX,
   DEFAULT_WEATHER,
   type SceneSettings,
   type SkySettings,
@@ -18,6 +19,7 @@ function sunDirection(timeOfDay: number): THREE.Vector3 {
 
 export function normalizeAtmosphere(settings: SceneSettings): void {
   settings.sky = { ...DEFAULT_SKY, ...settings.sky };
+  settings.skybox = { ...DEFAULT_SKYBOX, ...(settings.skybox ?? {}) };
   settings.weather = { ...DEFAULT_WEATHER, ...settings.weather };
 }
 

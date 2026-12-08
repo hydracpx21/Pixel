@@ -116,6 +116,13 @@ export class GameEngine {
   private audioListener: THREE.AudioListener;
   private atmosphere: SkyAtmosphere;
   private atmosphereSaveAt = 0;
+  private skyboxScene = new THREE.Scene();
+  private skyboxCamera = new THREE.PerspectiveCamera(70, 1, 0.1, 1200);
+  private skyboxRoot: THREE.Group | null = null;
+  private skyboxAssetId: string | null = null;
+  private skyboxRequest = 0;
+  private skyboxAmbient = new THREE.HemisphereLight(0xffffff, 0x2a3038, 1.8);
+  private skyboxKey = new THREE.DirectionalLight(0xffffff, 1.4);
 
   private selectedNodeId: string | null = null;
   private selectedAsset: AssetSelection | null = null;
@@ -242,6 +249,10 @@ export class GameEngine {
     this.audioListener = new THREE.AudioListener();
     this.scene3D.add(this.audioListener);
     this.atmosphere = new SkyAtmosphere(this.scene3D);
+
+    this.skyboxScene.name = "Skybox";
+    this.skyboxKey.position.set(1, 1, 1);
+    this.skyboxScene.add(this.skyboxAmbient, this.skyboxKey);
 
     this.onKeyDown = (event) => this.handleKeyDown(event);
     this.onKeyUp = (event) => this.inputs.delete(event.code);
@@ -384,6 +395,7 @@ export class GameEngine {
     const settings = this.activeScene.settings;
     normalizeAtmosphere(settings);
     this.applyAtmosphereScene(scene, settings);
+    this.syncSkybox();
 
     this.sceneAmbient = new THREE.AmbientLight(settings.ambientColor, settings.ambientIntensity);
     scene.add(this.sceneAmbient);
@@ -941,7 +953,7 @@ export class GameEngine {
       const renderCamera = this.renderCamera();
       this.updateEditorGrid(renderCamera);
       this.updateAtmosphere(delta, renderCamera);
-      this.renderer.render(this.scene, renderCamera);
+      this.renderFrame(renderCamera);
       this.cpu = performance.now() - started;
 
       this.frames += 1;
@@ -975,10 +987,21 @@ export class GameEngine {
     this.records.forEach((record) => record.modelMixer?.update(delta));
   }
 
+  private skyboxActive(settings: SceneSettings = this.activeScene.settings): boolean {
+    return this.getWorkspace() === "3d" && Boolean(settings.skybox?.enabled && settings.skybox.modelAssetId && this.skyboxRoot?.visible);
+  }
+
   private applyAtmosphereScene(scene: THREE.Scene, settings: SceneSettings): void {
-    const active = settings.sky.enabled && this.getWorkspace() === "3d";
+    const workspace = this.getWorkspace() === "3d";
+    const skybox = workspace && this.skyboxActive(settings);
+    const active = settings.sky.enabled && workspace && !skybox;
     this.atmosphere.setVisible(active);
-    if (active) {
+    if (skybox) {
+      scene.background = null;
+      scene.fog = settings.fogEnabled
+        ? new THREE.Fog(settings.fogColor, settings.fogNear, settings.fogFar)
+        : null;
+    } else if (active) {
       scene.background = null;
       if (settings.fogEnabled) {
         scene.fog = new THREE.Fog(settings.fogColor, settings.fogNear, settings.fogFar);
@@ -996,6 +1019,121 @@ export class GameEngine {
     }
   }
 
+  private renderFrame(camera: THREE.Camera): void {
+    if (!this.skyboxRoot?.visible || !this.skyboxActive()) {
+      this.renderer.render(this.scene, camera);
+      return;
+    }
+    this.skyboxCamera.fov = camera instanceof THREE.PerspectiveCamera ? camera.fov : 75;
+    this.skyboxCamera.aspect = this.editor3D.aspect;
+    this.skyboxCamera.updateProjectionMatrix();
+    camera.getWorldQuaternion(this.skyboxCamera.quaternion);
+    this.skyboxCamera.position.set(0, 0, 0);
+    this.renderer.autoClear = false;
+    this.renderer.clear();
+    this.renderer.render(this.skyboxScene, this.skyboxCamera);
+    this.renderer.clearDepth();
+    this.renderer.render(this.scene, camera);
+    this.renderer.autoClear = true;
+  }
+
+  private syncSkybox(): void {
+    const settings = this.activeScene.settings;
+    normalizeAtmosphere(settings);
+    const wanted = settings.skybox.enabled ? settings.skybox.modelAssetId : null;
+    if (!wanted) {
+      if (this.skyboxRoot) this.skyboxRoot.visible = false;
+      this.applyAtmosphereScene(this.scene, settings);
+      return;
+    }
+    if (this.skyboxAssetId === wanted && this.skyboxRoot) {
+      this.skyboxRoot.visible = true;
+      this.applySkyboxTransform();
+      this.applyAtmosphereScene(this.scene, settings);
+      return;
+    }
+    this.loadSkybox(wanted);
+  }
+
+  private loadSkybox(assetId: string): void {
+    const asset = this.project.assets.models.find((item) => item.id === assetId);
+    if (!asset) return;
+    const request = ++this.skyboxRequest;
+    this.skyboxAssetId = assetId;
+    if (this.skyboxRoot) this.skyboxRoot.visible = false;
+    this.applyAtmosphereScene(this.scene, this.activeScene.settings);
+    new GLTFLoader().load(
+      asset.dataUrl,
+      (gltf) => {
+        if (request !== this.skyboxRequest) {
+          this.disposeObjectTree(gltf.scene);
+          return;
+        }
+        if (this.skyboxRoot) {
+          this.skyboxScene.remove(this.skyboxRoot);
+          this.disposeObjectTree(this.skyboxRoot);
+        }
+        const root = gltf.scene;
+        root.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(root);
+        const center = box.getCenter(new THREE.Vector3());
+        const size = box.getSize(new THREE.Vector3());
+        const radius = Math.max(size.x, size.y, size.z, 0.001) / 2;
+        root.position.sub(center);
+        root.scale.setScalar(100 / radius);
+        root.traverse((child) => {
+          if (!(child instanceof THREE.Mesh)) return;
+          child.castShadow = false;
+          child.receiveShadow = false;
+          child.renderOrder = -1000;
+          const materials = Array.isArray(child.material) ? child.material : [child.material];
+          materials.forEach((material) => {
+            material.side = THREE.DoubleSide;
+            material.depthWrite = false;
+            material.depthTest = false;
+            material.fog = false;
+            material.needsUpdate = true;
+          });
+        });
+        const holder = new THREE.Group();
+        holder.name = "Skybox";
+        holder.add(root);
+        this.skyboxRoot = holder;
+        this.skyboxScene.add(holder);
+        this.applySkyboxTransform();
+        this.applyAtmosphereScene(this.scene, this.activeScene.settings);
+        this.log(`Skybox carregado: ${asset.name}`, "info");
+      },
+      undefined,
+      () => {
+        if (request !== this.skyboxRequest) return;
+        this.skyboxAssetId = null;
+        this.applyAtmosphereScene(this.scene, this.activeScene.settings);
+        this.log(`Falha ao carregar skybox ${asset.name}`, "error");
+      },
+    );
+  }
+
+  private applySkyboxTransform(): void {
+    if (!this.skyboxRoot) return;
+    const settings = this.activeScene.settings.skybox;
+    this.skyboxRoot.rotation.set(0, THREE.MathUtils.degToRad(settings.rotation), 0);
+    const intensity = Math.max(0, settings.intensity);
+    this.skyboxAmbient.intensity = 1.8 * intensity;
+    this.skyboxKey.intensity = 1.4 * intensity;
+  }
+
+  private clearSkybox(): void {
+    this.skyboxRequest += 1;
+    if (this.skyboxRoot) {
+      this.skyboxScene.remove(this.skyboxRoot);
+      this.disposeObjectTree(this.skyboxRoot);
+    }
+    this.skyboxRoot = null;
+    this.skyboxAssetId = null;
+    this.applyAtmosphereScene(this.scene, this.activeScene.settings);
+  }
+
   private updateEditorGrid(camera: THREE.Camera): void {
     const settings = this.activeScene.settings;
     const visible = !this.playing && settings.gridVisible && this.getWorkspace() === "3d";
@@ -1008,6 +1146,10 @@ export class GameEngine {
   private updateAtmosphere(delta: number, camera: THREE.Camera): void {
     const settings = this.activeScene.settings;
     normalizeAtmosphere(settings);
+    if (this.skyboxActive(settings)) {
+      this.atmosphere.setVisible(false);
+      return;
+    }
     if (this.getWorkspace() !== "3d" || !settings.sky.enabled) {
       this.atmosphere.setVisible(false);
       return;
@@ -1933,6 +2075,8 @@ export class GameEngine {
     if (patch.cameraPreview && !this.getActiveCameraNode()) {
       this.log("Nenhuma câmera ativa para prévia", "warn");
     }
+    this.syncSkybox();
+    this.applySkyboxTransform();
     this.callbacks.onSceneSettings?.(clone(settings));
     this.queueSave();
   }
@@ -2831,6 +2975,22 @@ export class GameEngine {
     return nodeId ?? asset.id;
   }
 
+  async importSkybox(files: File[]): Promise<void> {
+    let prepared: PreparedModel | null = null;
+    try {
+      prepared = await prepareModelFiles(files);
+      const assetId = this.commitImportedModel(prepared, false);
+      this.setSceneSettings({
+        skybox: { ...this.activeScene.settings.skybox, enabled: true, modelAssetId: assetId },
+      });
+      this.log(`Skybox importado: ${prepared.fileName}`, "info");
+    } catch (error) {
+      this.log(`Falha ao importar skybox: ${(error as Error).message}`, "error");
+    } finally {
+      prepared?.dispose();
+    }
+  }
+
   async importModel(file: File): Promise<void> {
     let prepared: PreparedModel | null = null;
     try {
@@ -2855,6 +3015,17 @@ export class GameEngine {
       }
     }
     if (this.selectedAsset?.assetId === id) this.selectNode(null);
+    let skyboxCleared = false;
+    for (const scene of this.project.scenes) {
+      if (scene.settings.skybox?.modelAssetId !== id) continue;
+      scene.settings.skybox.modelAssetId = null;
+      scene.settings.skybox.enabled = false;
+      if (scene.id === this.activeScene.id) skyboxCleared = true;
+    }
+    if (skyboxCleared) {
+      this.clearSkybox();
+      this.callbacks.onSceneSettings?.(clone(this.activeScene.settings));
+    }
     this.emitAssets();
     this.queueSave();
   }
@@ -3267,6 +3438,7 @@ export class GameEngine {
     this.toonGradient.dispose();
     this.atmosphere.dispose();
     this.grid3D.dispose();
+    this.clearSkybox();
     if (this.rootGroup) this.disposeObjectTree(this.rootGroup);
     this.renderer.dispose();
   }
