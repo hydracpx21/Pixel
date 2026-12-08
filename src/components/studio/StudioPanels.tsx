@@ -1,4 +1,5 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import type { GameEngine } from "../../engine/pro/GameEngine";
 import {
   DEFAULT_BODY,
@@ -12,10 +13,13 @@ import type { NodeViewSelection, StatsView, StudioSelection, TreeViewNode } from
 import {
   IconBolt,
   IconCamera,
+  IconChart,
+  IconCheck,
   IconChevronDown,
   IconChevronRight,
   IconClose,
   IconCube,
+  IconCursor,
   IconEdit,
   IconEye,
   IconEyeOff,
@@ -24,6 +28,7 @@ import {
   IconImage,
   IconLayers,
   IconLock,
+  IconMove,
   IconMusic,
   IconPlus,
   IconSearch,
@@ -51,6 +56,38 @@ function countNodes(node: TreeViewNode): number {
 
 function matches(node: TreeViewNode, term: string): boolean {
   return !term || node.name.toLowerCase().includes(term) || node.children.some((child) => matches(child, term));
+}
+
+const NODE_DESCRIPTIONS: Record<string, string> = {
+  mesh: "Primitivas 3D da cena",
+  light: "Iluminação direcional ou pontual",
+  camera: "Câmera de jogo",
+  folder: "Organiza a hierarquia",
+  group: "Agrupa os nós selecionados",
+  particles: "Efeitos e partículas",
+  audio: "Fonte de áudio",
+};
+
+function nodeKindIcon(kind: string): ReactNode {
+  if (kind === "mesh") return <IconCube size={15} />;
+  if (kind === "light") return <IconSun size={15} />;
+  if (kind === "camera" || kind === "camera2d") return <IconCamera size={15} />;
+  if (kind === "folder") return <IconFolder size={15} />;
+  if (kind === "group" || kind === "panel" || kind === "container" || kind === "shape") return <IconLayers size={15} />;
+  if (kind === "particles") return <IconBolt size={15} />;
+  if (kind === "audio") return <IconMusic size={15} />;
+  if (kind === "tilemap") return <IconGrid size={15} />;
+  if (kind === "text" || kind === "textfield") return <IconEdit size={15} />;
+  if (kind === "button") return <IconCursor size={15} />;
+  if (kind === "progress") return <IconChart size={15} />;
+  if (kind === "scrollbar" || kind === "slider") return <IconMove size={15} />;
+  if (kind === "checkbox" || kind === "radio") return <IconCheck size={15} />;
+  if (kind === "image" || kind === "sprite" || kind === "animation2d") return <IconImage size={15} />;
+  return <IconPlus size={15} />;
+}
+
+function nodeKindDescription(kind: string): string {
+  return NODE_DESCRIPTIONS[kind] ?? UI_RESOURCES.find((resource) => resource.kind === kind)?.description ?? "";
 }
 
 export function HierarchyPanel({
@@ -90,7 +127,10 @@ export function HierarchyPanel({
 }) {
   const [filter, setFilter] = useState("");
   const [open, setOpen] = useState(false);
+  const [menuStyle, setMenuStyle] = useState<{ left: number; top?: number; bottom?: number; width: number; maxHeight: number } | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const addButtonRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const term = filter.trim().toLowerCase();
   const options: Array<[string, string]> =
     workspace === "2d"
@@ -103,6 +143,66 @@ export function HierarchyPanel({
           ["audio", "Áudio"],
         ]
       : [["mesh", "Malha"], ["light", "Luz"], ["camera", "Câmera"], ["folder", "Pasta"], ["group", "Grupo"], ["particles", "Partículas"], ["audio", "Áudio"]];
+  const optionLabels = new Map(options);
+  const optionGroups: Array<{ label: string; kinds: string[] }> = workspace === "2d"
+    ? [
+        { label: "Interface", kinds: UI_RESOURCES.map((resource) => resource.kind) },
+        { label: "Cena", kinds: ["light", "particles", "audio"] },
+        { label: "Organização", kinds: ["folder", "group"] },
+      ]
+    : [
+        { label: "Cena 3D", kinds: ["mesh", "light", "camera"] },
+        { label: "Efeitos", kinds: ["particles", "audio"] },
+        { label: "Organização", kinds: ["folder", "group"] },
+      ];
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setMenuStyle(null);
+      return;
+    }
+    const update = () => {
+      const button = addButtonRef.current;
+      if (!button) return;
+      const rect = button.getBoundingClientRect();
+      const margin = 8;
+      const gap = 6;
+      const width = Math.min(300, window.innerWidth - margin * 2);
+      const spaceBelow = window.innerHeight - rect.bottom - margin - gap;
+      const spaceAbove = rect.top - margin - gap;
+      const openAbove = spaceBelow < 220 && spaceAbove > spaceBelow;
+      const maxHeight = Math.max(120, Math.min(420, openAbove ? spaceAbove : spaceBelow));
+      const left = Math.min(Math.max(margin, rect.left), window.innerWidth - width - margin);
+      setMenuStyle(openAbove
+        ? { left, bottom: window.innerHeight - rect.top + gap, width, maxHeight }
+        : { left, top: rect.bottom + gap, width, maxHeight });
+    };
+    update();
+    window.addEventListener("resize", update);
+    window.addEventListener("scroll", update, true);
+    return () => {
+      window.removeEventListener("resize", update);
+      window.removeEventListener("scroll", update, true);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (menuRef.current?.contains(target) || addButtonRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
 
   const selectedList = Array.from(selectedIds);
   const canGroup = selectedList.some((id) => id !== tree.id);
@@ -174,22 +274,13 @@ export function HierarchyPanel({
           <button type="button" className="panel-tab" onClick={onImport}>Importar</button>
         </div>
         <button type="button" className="panel-collapse" onClick={onClose} aria-label="Recolher painel Cena" title="Recolher painel"><IconChevronRight size={15} /></button>
-        {open ? (
-          <div className="menu-dropdown menu-dropdown--right hierarchy__add-menu">
-            {options.map(([kind, label]) => (
-              <button key={kind} type="button" className="menu-dropdown__item" onClick={() => { onAdd(kind as "group"); setOpen(false); }}>
-                <span>{label}</span>
-              </button>
-            ))}
-          </div>
-        ) : null}
       </header>
       <div className="hierarchy__toolbar">
         <span>Nós {workspace === "2d" ? "2D" : "3D"} ({countNodes(tree)})</span>
         <div className="hierarchy__toolbar-actions">
           <button type="button" className="hierarchy__icon" onClick={expandAll} title="Expandir tudo" aria-label="Expandir tudo"><IconChevronDown size={13} /></button>
           <button type="button" className="hierarchy__icon" onClick={collapseAll} title="Recolher tudo" aria-label="Recolher tudo"><IconChevronRight size={13} /></button>
-          <button type="button" className="hierarchy__add" onClick={() => setOpen((value) => !value)}><IconPlus size={13} /> Nó</button>
+          <button ref={addButtonRef} type="button" className="hierarchy__add" onClick={() => setOpen((value) => !value)} aria-expanded={open} aria-haspopup="menu"><IconPlus size={13} /> Nó</button>
         </div>
       </div>
       <div className="hierarchy__actions">
@@ -204,6 +295,29 @@ export function HierarchyPanel({
         {filter ? <button type="button" onClick={() => setFilter("")} aria-label="Limpar filtro"><IconClose size={12} /></button> : null}
       </div>
       <div className="hierarchy__tree">{renderNode(tree, 0)}</div>
+      {open && menuStyle ? createPortal(
+        <div ref={menuRef} className="menu-dropdown hierarchy__add-menu" role="menu" style={{ position: "fixed", left: menuStyle.left, top: menuStyle.top, bottom: menuStyle.bottom, width: menuStyle.width, maxHeight: menuStyle.maxHeight, overflowY: "auto", overscrollBehavior: "contain" }}>
+          <div className="menu-dropdown__header">
+            <span>Adicionar nó</span>
+            <span className="menu-dropdown__badge">{workspace === "2d" ? "UI" : "3D"}</span>
+          </div>
+          {optionGroups.map((group) => (
+            <div className="menu-dropdown__group" key={group.label}>
+              <div className="menu-dropdown__section">{group.label}</div>
+              {group.kinds.map((kind) => (
+                <button key={kind} type="button" className="menu-dropdown__item menu-dropdown__item--rich" role="menuitem" onClick={() => { onAdd(kind as "group"); setOpen(false); }}>
+                  <span className="menu-dropdown__icon">{nodeKindIcon(kind)}</span>
+                  <span className="menu-dropdown__copy">
+                    <span className="menu-dropdown__label">{optionLabels.get(kind)}</span>
+                    <span className="menu-dropdown__desc">{nodeKindDescription(kind)}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          ))}
+        </div>,
+        document.body,
+      ) : null}
     </section>
   );
 }
