@@ -8,6 +8,7 @@ import { InfiniteGrid } from "./infiniteGrid";
 import { normalizeAtmosphere, SkyAtmosphere } from "./skySystem";
 import { PhysicsSystem } from "./PhysicsSystem";
 import { generateTexture, type GeneratorKind } from "./textures";
+import { createUIComponent, UI_RESOURCES } from "./uiResources";
 import { createEmptyScene } from "./defaultProject";
 import { downloadProject, readProjectFile, saveProjectData } from "./persist";
 import {
@@ -22,7 +23,10 @@ import {
   DEFAULT_SPRITE,
   uid,
   type AnimationClip,
+  type AnimTrack,
   type AssetCollection,
+  type AssetFolder,
+  type AssetFolderKind,
   type AssetKind,
   type AssetSelection,
   type AudioComponent,
@@ -30,6 +34,7 @@ import {
   type CameraComponent,
   type EditorSelection,
   type EngineCallbacks,
+  type Keyframe as AnimKeyframe,
   type LightComponent,
   type LightKind,
   type LogEntry,
@@ -52,6 +57,8 @@ import {
   type TextureAsset,
   type TrackProperty,
   type TreeNode,
+  type UIComponent,
+  type UIKind,
   type Workspace,
 } from "./types";
 
@@ -181,6 +188,7 @@ export class GameEngine {
     this.canvas = canvas;
     this.callbacks = callbacks;
     this.project = project;
+    this.normalizeProject();
     this.activeSceneId = project.activeSceneId;
 
     this.renderer = new THREE.WebGLRenderer({
@@ -271,6 +279,17 @@ export class GameEngine {
   }
 
   // ---------------------------------------------------------------- setup
+
+  private normalizeProject(): void {
+    if (!Array.isArray(this.project.assets.folders)) this.project.assets.folders = [];
+    for (const scene of this.project.scenes) {
+      if (scene.folderId === undefined) scene.folderId = null;
+      for (const clip of scene.clips) {
+        if (clip.folderId === undefined) clip.folderId = null;
+        if (!clip.fps) clip.fps = 24;
+      }
+    }
+  }
 
   private createGradientMap(): THREE.DataTexture {
     const data = new Uint8Array([72, 150, 215, 255]);
@@ -450,7 +469,7 @@ export class GameEngine {
 
   private createRecord(data: NodeData): NodeRecord {
     const record: NodeRecord = { data, object: new THREE.Group(), material: null, helper: null };
-    if (data.type === "group") {
+    if (data.type === "group" || data.type === "folder" || data.type === "ui") {
       record.object = new THREE.Group();
       record.object.name = data.name;
     } else if (data.type === "mesh") {
@@ -1182,14 +1201,16 @@ export class GameEngine {
       if (!record) continue;
       const value = sampleTrack(track, time);
       if (value === null) continue;
+      const target = track.boneName ? record.object.getObjectByName(track.boneName) : record.object;
+      if (!target) continue;
       if (track.property === "position" && Array.isArray(value)) {
-        record.object.position.set(value[0] ?? 0, value[1] ?? 0, value[2] ?? 0);
+        target.position.set(value[0] ?? 0, value[1] ?? 0, value[2] ?? 0);
       } else if (track.property === "rotation" && Array.isArray(value)) {
-        record.object.rotation.set((value[0] ?? 0) * DEG, (value[1] ?? 0) * DEG, (value[2] ?? 0) * DEG);
+        target.rotation.set((value[0] ?? 0) * DEG, (value[1] ?? 0) * DEG, (value[2] ?? 0) * DEG);
       } else if (track.property === "scale" && Array.isArray(value)) {
-        record.object.scale.set(value[0] ?? 1, value[1] ?? 1, value[2] ?? 1);
+        target.scale.set(value[0] ?? 1, value[1] ?? 1, value[2] ?? 1);
       } else if (track.property === "visible") {
-        record.object.visible = Boolean(value);
+        target.visible = Boolean(value);
       } else if (track.property === "opacity" && record.material) {
         const material = record.material as THREE.Material & { opacity: number; transparent: boolean };
         material.opacity = Number(value);
@@ -1299,12 +1320,24 @@ export class GameEngine {
       type: data.type,
       workspace: this.activeScene.workspace,
       visible: data.visible,
+      uiKind: data.ui?.kind,
       children: data.children
         .map((id) => this.activeScene.nodes.find((node) => node.id === id))
         .filter((child): child is NodeData => Boolean(child))
         .map(build),
     });
     return [build(root)];
+  }
+
+  getSceneNodes(): NodeData[] {
+    return clone(this.activeScene.nodes);
+  }
+
+  triggerUiEvent(nodeId: string, event: string): void {
+    const node = this.activeScene.nodes.find((item) => item.id === nodeId);
+    if (!node?.ui) return;
+    this.callbacks.onUiEvent?.(nodeId, event);
+    this.log(`UI: ${node.name} · ${event}`, "info");
   }
 
   getSelection(): EditorSelection | null {
@@ -1604,8 +1637,8 @@ export class GameEngine {
     this.queueSave();
   }
 
-  getScenes(): Array<{ id: string; name: string; workspace: Workspace }> {
-    return this.project.scenes.map((scene) => ({ id: scene.id, name: scene.name, workspace: scene.workspace }));
+  getScenes(): Array<{ id: string; name: string; workspace: Workspace; folderId: string | null }> {
+    return this.project.scenes.map((scene) => ({ id: scene.id, name: scene.name, workspace: scene.workspace, folderId: scene.folderId ?? null }));
   }
 
   getActiveSceneId(): string {
@@ -2128,7 +2161,7 @@ export class GameEngine {
 
   private defaultParent(): string {
     const selected = this.activeScene.nodes.find((node) => node.id === this.selectedNodeId);
-    if (selected && (selected.type === "group" || selected.type === "root")) return selected.id;
+    if (selected && (selected.type === "group" || selected.type === "folder" || selected.type === "root")) return selected.id;
     return this.rootId();
   }
 
@@ -2152,7 +2185,7 @@ export class GameEngine {
       children: [],
       visible: true,
       transform: {
-        position: workspace === "2d" ? [0, 0, 0] : [0, 2, 0],
+        position: type === "ui" || type === "folder" ? [0, 0, 0] : workspace === "2d" ? [0, 0, 0] : [0, 2, 0],
         rotation: [0, 0, 0],
         scale: [1, 1, 1],
       },
@@ -2194,6 +2227,86 @@ export class GameEngine {
 
   addGroup(): string {
     return this.commitNewNode(this.createBaseNode("group", "Grupo"));
+  }
+
+  addFolder(): string {
+    return this.commitNewNode(this.createBaseNode("folder", "Pasta"));
+  }
+
+  addUI(kind: UIKind): string {
+    if (kind === "camera2d") return this.addCamera2D();
+    const definition = UI_RESOURCES.find((item) => item.kind === kind);
+    const data = this.createBaseNode("ui", definition?.label ?? "UI");
+    data.ui = createUIComponent(kind);
+    const count = this.activeScene.nodes.filter((node) => node.ui).length;
+    data.transform.position = [((count % 4) - 1.5) * 260, (Math.floor(count / 4) - 1) * 190, 0];
+    return this.commitNewNode(data);
+  }
+
+  addCamera2D(): string {
+    const data = this.createBaseNode("camera", "Câmera 2D");
+    data.camera = { ...DEFAULT_CAMERA, projection: "orthographic", orthoSize: 11, active: !this.getActiveCameraNode() };
+    data.transform.position = [0, 0, 12];
+    return this.commitNewNode(data);
+  }
+
+  groupNodes(ids: string[], asFolder = false): string | null {
+    const valid = ids.filter((id) => {
+      const node = this.activeScene.nodes.find((item) => item.id === id);
+      return Boolean(node && node.type !== "root");
+    });
+    if (valid.length === 0) return null;
+    const first = this.activeScene.nodes.find((node) => node.id === valid[0]);
+    if (!first) return null;
+    this.pushHistory();
+    const parentId = first.parentId ?? this.rootId();
+    const parent = this.activeScene.nodes.find((node) => node.id === parentId);
+    const group = this.createBaseNode(asFolder ? "folder" : "group", asFolder ? "Pasta" : "Grupo");
+    group.parentId = parentId;
+    group.transform.position = [0, 0, 0];
+    this.activeScene.nodes.push(group);
+    if (parent) parent.children.push(group.id);
+    for (const id of valid) {
+      const node = this.activeScene.nodes.find((item) => item.id === id);
+      if (!node) continue;
+      const oldParent = this.activeScene.nodes.find((item) => item.id === node.parentId);
+      if (oldParent) oldParent.children = oldParent.children.filter((child) => child !== id);
+      node.parentId = group.id;
+      group.children.push(id);
+    }
+    this.buildScene();
+    this.selectedNodeId = group.id;
+    this.selectNode(group.id);
+    this.callbacks.onTree?.(this.getTree());
+    this.log(`${asFolder ? "Pasta" : "Grupo"} criado com ${valid.length} nó(s)`, "info");
+    this.queueSave();
+    return group.id;
+  }
+
+  moveNodes(ids: string[], parentId: string): void {
+    const parent = this.activeScene.nodes.find((node) => node.id === parentId);
+    if (!parent || (parent.type !== "group" && parent.type !== "folder" && parent.type !== "root")) return;
+    const valid = ids.filter((id) => id !== parentId && this.activeScene.nodes.some((node) => node.id === id && node.type !== "root"));
+    if (valid.length === 0) return;
+    this.pushHistory();
+    for (const id of valid) {
+      const node = this.activeScene.nodes.find((item) => item.id === id);
+      if (!node) continue;
+      let cursor: NodeData | undefined = parent;
+      let cycle = false;
+      while (cursor) {
+        if (cursor.id === node.id) { cycle = true; break; }
+        cursor = cursor.parentId ? this.activeScene.nodes.find((item) => item.id === cursor?.parentId) : undefined;
+      }
+      if (cycle) continue;
+      const oldParent = this.activeScene.nodes.find((item) => item.id === node.parentId);
+      if (oldParent) oldParent.children = oldParent.children.filter((child) => child !== id);
+      if (!parent.children.includes(id)) parent.children.push(id);
+      node.parentId = parent.id;
+    }
+    this.buildScene();
+    this.callbacks.onTree?.(this.getTree());
+    this.queueSave();
   }
 
   addLight(kind: LightKind = "directional"): string {
@@ -2315,7 +2428,7 @@ export class GameEngine {
     const node = this.activeScene.nodes.find((item) => item.id === nodeId);
     const parent = this.activeScene.nodes.find((item) => item.id === parentId);
     if (!node || !parent || node.type === "root" || node.id === parent.id) return;
-    if (parent.type !== "group" && parent.type !== "root") return;
+    if (parent.type !== "group" && parent.type !== "folder" && parent.type !== "root") return;
     let cursor: NodeData | undefined = parent;
     while (cursor?.parentId) {
       if (cursor.parentId === node.id) {
@@ -2517,6 +2630,16 @@ export class GameEngine {
     this.queueSave();
   }
 
+  updateUI(id: string, patch: Partial<UIComponent>): void {
+    const data = this.activeScene.nodes.find((node) => node.id === id);
+    if (!data?.ui) return;
+    this.beginEdit();
+    data.ui = { ...data.ui, ...patch };
+    this.callbacks.onTransform?.(clone(data));
+    this.callbacks.onSelection?.(this.getSelection());
+    this.queueSave();
+  }
+
   setNodeMaterial(id: string, materialId: string | null): void {
     const data = this.activeScene.nodes.find((node) => node.id === id);
     if (data?.mesh) this.updateMesh(id, { materialId });
@@ -2643,6 +2766,114 @@ export class GameEngine {
       (item) => (item as { id: string }).id === id,
     );
     return asset ? (clone(asset) as T) : null;
+  }
+
+  getAssetFolders(): AssetFolder[] {
+    return clone(this.project.assets.folders);
+  }
+
+  private uniqueFolderName(kind: AssetFolderKind, parentId: string | null, base: string): string {
+    let name = base;
+    let index = 2;
+    while (this.project.assets.folders.some((folder) => folder.kind === kind && folder.parentId === parentId && folder.name === name)) {
+      name = `${base} ${index}`;
+      index += 1;
+    }
+    return name;
+  }
+
+  createAssetFolder(kind: AssetFolderKind, parentId: string | null = null, name = "Nova Pasta"): string {
+    this.pushHistory();
+    const parent = parentId ? this.project.assets.folders.find((folder) => folder.id === parentId) : null;
+    const folder: AssetFolder = {
+      id: uid(),
+      name: this.uniqueFolderName(kind, parent ? parent.id : null, name),
+      kind,
+      parentId: parent ? parent.id : null,
+    };
+    this.project.assets.folders.push(folder);
+    this.emitAssets();
+    this.log(`Pasta criada: ${folder.name}`, "info");
+    this.queueSave();
+    return folder.id;
+  }
+
+  renameAssetFolder(id: string, name: string): void {
+    const folder = this.project.assets.folders.find((item) => item.id === id);
+    const clean = name.trim();
+    if (!folder || !clean) return;
+    this.beginEdit();
+    folder.name = clean;
+    this.emitAssets();
+    this.queueSave();
+  }
+
+  moveAssetFolder(id: string, parentId: string | null): void {
+    const folder = this.project.assets.folders.find((item) => item.id === id);
+    const parent = parentId ? this.project.assets.folders.find((item) => item.id === parentId) : null;
+    if (!folder || (parent && (parent.kind !== folder.kind || parent.id === folder.id))) return;
+    let cursor = parent;
+    while (cursor) {
+      if (cursor.parentId === id) return;
+      cursor = cursor.parentId ? this.project.assets.folders.find((item) => item.id === cursor?.parentId) : null;
+    }
+    this.beginEdit();
+    folder.parentId = parent ? parent.id : null;
+    this.emitAssets();
+    this.queueSave();
+  }
+
+  deleteAssetFolder(id: string): void {
+    const folder = this.project.assets.folders.find((item) => item.id === id);
+    if (!folder) return;
+    this.pushHistory();
+    const parentId = folder.parentId;
+    for (const child of this.project.assets.folders) {
+      if (child.parentId === id) child.parentId = parentId;
+    }
+    for (const kind of ["textures", "materials", "shaders", "models", "scripts", "audio"] as AssetKind[]) {
+      const list = this.project.assets[kind] as Array<{ folderId?: string | null }>;
+      for (const asset of list) if (asset.folderId === id) asset.folderId = parentId;
+    }
+    for (const scene of this.project.scenes) if (scene.folderId === id) scene.folderId = parentId;
+    for (const scene of this.project.scenes) {
+      for (const clip of scene.clips) if (clip.folderId === id) clip.folderId = parentId;
+    }
+    this.project.assets.folders = this.project.assets.folders.filter((item) => item.id !== id);
+    this.emitAssets();
+    this.callbacks.onClips?.(this.getClips());
+    this.queueSave();
+  }
+
+  moveAssetToFolder(kind: AssetKind, id: string, folderId: string | null): void {
+    const list = this.project.assets[kind] as Array<{ id: string; folderId?: string | null }>;
+    const asset = list.find((item) => item.id === id);
+    if (!asset) return;
+    const folder = folderId ? this.project.assets.folders.find((item) => item.id === folderId) : null;
+    if (folder && folder.kind !== kind) return;
+    this.beginEdit();
+    asset.folderId = folder ? folder.id : null;
+    this.emitAssets();
+    this.queueSave();
+  }
+
+  moveSceneToFolder(sceneId: string, folderId: string | null): void {
+    const scene = this.project.scenes.find((item) => item.id === sceneId);
+    const folder = folderId ? this.project.assets.folders.find((item) => item.id === folderId) : null;
+    if (!scene || (folder && folder.kind !== "scenes")) return;
+    this.beginEdit();
+    scene.folderId = folder ? folder.id : null;
+    this.queueSave();
+  }
+
+  moveClipToFolder(clipId: string, folderId: string | null): void {
+    const clip = this.activeScene.clips.find((item) => item.id === clipId);
+    const folder = folderId ? this.project.assets.folders.find((item) => item.id === folderId) : null;
+    if (!clip || (folder && folder.kind !== "animations")) return;
+    this.beginEdit();
+    clip.folderId = folder ? folder.id : null;
+    this.callbacks.onClips?.(this.getClips());
+    this.queueSave();
   }
 
   private uniqueAssetName(kind: AssetKind, base: string): string {
@@ -3122,7 +3353,7 @@ export class GameEngine {
     this.previewPlaying = playing;
   }
 
-  createClip(name = "Animação"): string {
+  createClip(name = "Animação", folderId: string | null = null): string {
     this.pushHistory();
     const clip: AnimationClip = {
       id: uid(),
@@ -3130,6 +3361,8 @@ export class GameEngine {
       duration: 2,
       loop: true,
       autoplay: true,
+      fps: 24,
+      folderId,
       tracks: [],
     };
     this.activeScene.clips.push(clip);
@@ -3165,33 +3398,31 @@ export class GameEngine {
     this.queueSave();
   }
 
-  addKeyframe(clipId: string, nodeId: string, property: TrackProperty): void {
+  addKeyframe(clipId: string, nodeId: string, property: TrackProperty, boneName: string | null = null): void {
     this.beginEdit();
     const clip = this.activeScene.clips.find((item) => item.id === clipId);
     const record = this.records.get(nodeId);
     if (!clip || !record) return;
+    const target = boneName ? record.object.getObjectByName(boneName) : record.object;
+    if (!target) return;
     let value: number[] | string | boolean | number;
     if (property === "position") {
-      value = [record.object.position.x, record.object.position.y, record.object.position.z];
+      value = [target.position.x, target.position.y, target.position.z];
     } else if (property === "rotation") {
-      value = [
-        record.object.rotation.x / DEG,
-        record.object.rotation.y / DEG,
-        record.object.rotation.z / DEG,
-      ];
+      value = [target.rotation.x / DEG, target.rotation.y / DEG, target.rotation.z / DEG];
     } else if (property === "scale") {
-      value = [record.object.scale.x, record.object.scale.y, record.object.scale.z];
+      value = [target.scale.x, target.scale.y, target.scale.z];
     } else if (property === "opacity") {
       value = record.material ? (record.material as THREE.Material & { opacity: number }).opacity : 1;
     } else if (property === "color") {
       const material = record.material as (THREE.Material & { color?: THREE.Color }) | null;
       value = material?.color ? `#${material.color.getHexString()}` : "#ffffff";
     } else {
-      value = record.object.visible;
+      value = target.visible;
     }
-    let track = clip.tracks.find((item) => item.nodeId === nodeId && item.property === property);
+    let track = clip.tracks.find((item) => item.nodeId === nodeId && item.property === property && (item.boneName ?? null) === boneName);
     if (!track) {
-      track = { id: uid(), nodeId, property, keys: [] };
+      track = { id: uid(), nodeId, property, boneName, keys: [] };
       clip.tracks.push(track);
     }
     const time = Number(this.previewTime.toFixed(3));
@@ -3203,6 +3434,55 @@ export class GameEngine {
     this.callbacks.onClips?.(this.getClips());
     this.log(`Keyframe ${property} @ ${time.toFixed(2)}s`, "info");
     this.queueSave();
+  }
+
+  updateKeyframe(clipId: string, trackId: string, keyId: string, patch: Partial<{ time: number; value: AnimKeyframe["value"]; easing: AnimKeyframe["easing"] }>): void {
+    this.beginEdit();
+    const clip = this.activeScene.clips.find((item) => item.id === clipId);
+    const track = clip?.tracks.find((item) => item.id === trackId);
+    const key = track?.keys.find((item) => item.id === keyId);
+    if (!clip || !track || !key) return;
+    Object.assign(key, patch);
+    key.time = Math.max(0, Math.min(clip.duration, key.time));
+    track.keys.sort((a, b) => a.time - b.time);
+    this.callbacks.onClips?.(this.getClips());
+    this.queueSave();
+  }
+
+  addTrack(clipId: string, nodeId: string, property: TrackProperty, boneName: string | null = null): string | null {
+    const clip = this.activeScene.clips.find((item) => item.id === clipId);
+    if (!clip) return null;
+    const existing = clip.tracks.find((item) => item.nodeId === nodeId && item.property === property && (item.boneName ?? null) === boneName);
+    if (existing) return existing.id;
+    this.beginEdit();
+    const track: AnimTrack = { id: uid(), nodeId, property, boneName, keys: [] };
+    clip.tracks.push(track);
+    this.callbacks.onClips?.(this.getClips());
+    this.queueSave();
+    return track.id;
+  }
+
+  removeTrack(clipId: string, trackId: string): void {
+    this.beginEdit();
+    const clip = this.activeScene.clips.find((item) => item.id === clipId);
+    if (!clip) return;
+    clip.tracks = clip.tracks.filter((item) => item.id !== trackId);
+    this.callbacks.onClips?.(this.getClips());
+    this.queueSave();
+  }
+
+  getModelBones(nodeId: string): Array<{ name: string; parentName: string | null; depth: number }> {
+    const record = this.records.get(nodeId);
+    if (!record) return [];
+    const bones: Array<{ name: string; parentName: string | null; depth: number }> = [];
+    record.object.traverse((child) => {
+      if (!(child as THREE.Bone).isBone) return;
+      let depth = 0;
+      let cursor: THREE.Object3D | null = child.parent;
+      while (cursor && cursor !== record.object) { depth += 1; cursor = cursor.parent; }
+      bones.push({ name: child.name || `Bone ${bones.length + 1}`, parentName: child.parent && (child.parent as THREE.Bone).isBone ? child.parent.name : null, depth });
+    });
+    return bones;
   }
 
   removeKeyframe(clipId: string, trackId: string, keyId: string): void {
@@ -3323,6 +3603,7 @@ export class GameEngine {
     try {
       const data = await readProjectFile(file);
       this.project = data;
+      this.normalizeProject();
       this.activeSceneId = data.activeSceneId;
       this.selectedNodeId = null;
       this.selectedAsset = null;

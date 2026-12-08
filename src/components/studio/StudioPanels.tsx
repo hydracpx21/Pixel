@@ -16,10 +16,13 @@ import {
   IconChevronRight,
   IconClose,
   IconCube,
+  IconEdit,
   IconEye,
   IconEyeOff,
   IconFolder,
+  IconGrid,
   IconImage,
+  IconLayers,
   IconLock,
   IconMusic,
   IconPlus,
@@ -27,15 +30,18 @@ import {
   IconSun,
   IconTrash,
 } from "../icons";
+import { UI_RESOURCES } from "../../engine/pro/uiResources";
 
 /* ---------------------------------------------------------- hierarchy */
 
-function nodeIcon(type: TreeViewNode["type"]) {
-  if (type === "light") return <IconSun size={15} />;
-  if (type === "mesh") return <IconCube size={15} />;
-  if (type === "camera") return <IconCamera size={15} />;
-  if (type === "sprite") return <IconImage size={15} />;
-  if (type === "audio") return <IconMusic size={15} />;
+function nodeIcon(node: TreeViewNode) {
+  if (node.uiKind === "camera2d" || node.type === "camera") return <IconCamera size={15} />;
+  if (node.uiKind === "tilemap") return <IconGrid size={15} />;
+  if (node.uiKind === "sprite" || node.uiKind === "image" || node.uiKind === "animation2d" || node.type === "sprite") return <IconImage size={15} />;
+  if (node.uiKind === "audio" || node.type === "audio") return <IconMusic size={15} />;
+  if (node.uiKind) return <IconLayers size={15} />;
+  if (node.type === "light") return <IconSun size={15} />;
+  if (node.type === "mesh") return <IconCube size={15} />;
   return <IconFolder size={15} />;
 }
 
@@ -50,6 +56,7 @@ function matches(node: TreeViewNode, term: string): boolean {
 export function HierarchyPanel({
   tree,
   selectedId,
+  selectedIds,
   expanded,
   onToggleExpand,
   onSelect,
@@ -57,40 +64,99 @@ export function HierarchyPanel({
   onClose,
   onAdd,
   onImport,
+  onGroup,
+  onAddFolder,
+  onRename,
+  onDelete,
+  onMoveNodes,
   workspace,
 }: {
   tree: TreeViewNode;
   selectedId: string | null;
+  selectedIds: Set<string>;
   expanded: Set<string>;
   onToggleExpand: (id: string) => void;
-  onSelect: (id: string) => void;
+  onSelect: (id: string, additive: boolean) => void;
   onToggleVisible: (id: string, visible: boolean) => void;
   onClose: () => void;
-  onAdd: (kind: "group" | "mesh" | "light" | "camera" | "sprite" | "particles" | "audio") => void;
+  onAdd: (kind: "group" | "folder" | "mesh" | "light" | "camera" | "sprite" | "particles" | "audio" | import("../../engine/pro/types").UIKind) => void;
   onImport: () => void;
+  onGroup: (ids: string[], asFolder: boolean) => void;
+  onAddFolder: () => void;
+  onRename: (id: string) => void;
+  onDelete: (id: string) => void;
+  onMoveNodes: (ids: string[], parentId: string) => void;
   workspace: "3d" | "2d";
 }) {
   const [filter, setFilter] = useState("");
   const [open, setOpen] = useState(false);
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
   const term = filter.trim().toLowerCase();
   const options: Array<[string, string]> =
     workspace === "2d"
-      ? [["sprite", "Sprite"], ["camera", "Câmera 2D"], ["light", "Luz"], ["particles", "Partículas"], ["audio", "Áudio"], ["group", "Grupo"]]
-      : [["mesh", "Malha"], ["light", "Luz"], ["camera", "Câmera"], ["group", "Grupo"], ["particles", "Partículas"], ["audio", "Áudio"]];
+      ? [
+          ...UI_RESOURCES.map((resource) => [resource.kind, resource.label] as [string, string]),
+          ["folder", "Pasta"],
+          ["group", "Grupo"],
+          ["light", "Luz"],
+          ["particles", "Partículas"],
+          ["audio", "Áudio"],
+        ]
+      : [["mesh", "Malha"], ["light", "Luz"], ["camera", "Câmera"], ["folder", "Pasta"], ["group", "Grupo"], ["particles", "Partículas"], ["audio", "Áudio"]];
+
+  const selectedList = Array.from(selectedIds);
+  const canGroup = selectedList.some((id) => id !== tree.id);
+
+  const collectIds = (node: TreeViewNode): string[] => [node.id, ...node.children.flatMap(collectIds)];
+  const expandAll = () => { const ids = collectIds(tree); ids.forEach((id) => { if (!expanded.has(id)) onToggleExpand(id); }); };
+  const collapseAll = () => { collectIds(tree).forEach((id) => { if (expanded.has(id)) onToggleExpand(id); }); };
 
   const renderNode = (node: TreeViewNode, depth: number): ReactNode => {
     if (!matches(node, term)) return null;
     const isOpen = term ? true : expanded.has(node.id);
+    const canHost = node.type === "group" || node.type === "folder" || node.type === "root";
     return (
       <div key={node.id}>
-        <div className={`tree-row${selectedId === node.id ? " is-selected" : ""}${node.visible ? "" : " is-hidden"}`} style={{ paddingLeft: 8 + depth * 14 }} onClick={() => onSelect(node.id)}>
+        <div
+          className={`tree-row${selectedId === node.id ? " is-selected" : ""}${selectedIds.has(node.id) ? " is-multi" : ""}${node.visible ? "" : " is-hidden"}${dropTarget === node.id ? " is-drop" : ""}`}
+          style={{ paddingLeft: 8 + depth * 14 }}
+          draggable={node.type !== "root"}
+          onClick={(event) => onSelect(node.id, event.ctrlKey || event.metaKey)}
+          onDoubleClick={() => { if (node.type !== "root") onRename(node.id); }}
+          onDragStart={(event) => {
+            const ids = selectedIds.has(node.id) ? Array.from(selectedIds) : [node.id];
+            event.dataTransfer.setData("application/x-pixel-node", JSON.stringify(ids));
+            event.dataTransfer.effectAllowed = "move";
+          }}
+          onDragOver={(event) => {
+            if (!canHost || node.id === tree.id) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = "move";
+            setDropTarget(node.id);
+          }}
+          onDragLeave={() => setDropTarget((current) => (current === node.id ? null : current))}
+          onDrop={(event) => {
+            if (!canHost) return;
+            event.preventDefault();
+            event.stopPropagation();
+            setDropTarget(null);
+            try {
+              const ids = JSON.parse(event.dataTransfer.getData("application/x-pixel-node")) as string[];
+              if (Array.isArray(ids) && ids.length) {
+                onMoveNodes(ids, node.id);
+                if (!expanded.has(node.id)) onToggleExpand(node.id);
+              }
+            } catch { /* ignore invalid drag */ }
+          }}
+        >
           {node.expandable ? (
             <button type="button" className={`tree-row__chevron${isOpen ? " is-open" : ""}`} onClick={(event) => { event.stopPropagation(); onToggleExpand(node.id); }} aria-label={isOpen ? "Recolher" : "Expandir"}>
               <IconChevronRight size={13} />
             </button>
           ) : <span className="tree-row__chevron" />}
-          <span className={`tree-row__icon tree-row__icon--${node.type}`}>{nodeIcon(node.type)}</span>
+          <span className={`tree-row__icon tree-row__icon--${node.type}`}>{nodeIcon(node)}</span>
           <span className="tree-row__name">{node.name}</span>
+          {node.type !== "root" ? <span className="tree-row__count">{node.children.length || ""}</span> : null}
           <button type="button" className="tree-row__eye" onClick={(event) => { event.stopPropagation(); onToggleVisible(node.id, !node.visible); }} aria-label={node.visible ? "Ocultar" : "Mostrar"}>
             {node.visible ? <IconEye size={14} /> : <IconEyeOff size={14} />}
           </button>
@@ -109,7 +175,7 @@ export function HierarchyPanel({
         </div>
         <button type="button" className="panel-collapse" onClick={onClose} aria-label="Recolher painel Cena" title="Recolher painel"><IconChevronRight size={15} /></button>
         {open ? (
-          <div className="menu-dropdown menu-dropdown--right">
+          <div className="menu-dropdown menu-dropdown--right hierarchy__add-menu">
             {options.map(([kind, label]) => (
               <button key={kind} type="button" className="menu-dropdown__item" onClick={() => { onAdd(kind as "group"); setOpen(false); }}>
                 <span>{label}</span>
@@ -120,7 +186,17 @@ export function HierarchyPanel({
       </header>
       <div className="hierarchy__toolbar">
         <span>Nós {workspace === "2d" ? "2D" : "3D"} ({countNodes(tree)})</span>
-        <button type="button" className="hierarchy__add" onClick={() => setOpen((value) => !value)}><IconPlus size={13} /> Nó</button>
+        <div className="hierarchy__toolbar-actions">
+          <button type="button" className="hierarchy__icon" onClick={expandAll} title="Expandir tudo" aria-label="Expandir tudo"><IconChevronDown size={13} /></button>
+          <button type="button" className="hierarchy__icon" onClick={collapseAll} title="Recolher tudo" aria-label="Recolher tudo"><IconChevronRight size={13} /></button>
+          <button type="button" className="hierarchy__add" onClick={() => setOpen((value) => !value)}><IconPlus size={13} /> Nó</button>
+        </div>
+      </div>
+      <div className="hierarchy__actions">
+        <button type="button" className="hierarchy__action" onClick={() => onGroup(selectedList.length ? selectedList : selectedId ? [selectedId] : [], false)} disabled={!canGroup} title="Agrupar seleção (Ctrl+G)"><IconLayers size={13} /> Agrupar</button>
+        <button type="button" className="hierarchy__action" onClick={onAddFolder} title="Criar pasta"><IconFolder size={13} /> Pasta</button>
+        <button type="button" className="hierarchy__action" onClick={() => selectedId && onRename(selectedId)} disabled={!selectedId} title="Renomear seleção"><IconEdit size={13} /> Renomear</button>
+        <button type="button" className="hierarchy__action hierarchy__action--danger" onClick={() => selectedId && onDelete(selectedId)} disabled={!selectedId || selectedId === tree.id} title="Excluir seleção"><IconTrash size={13} /></button>
       </div>
       <div className="hierarchy__filter">
         <IconSearch size={15} />
@@ -315,7 +391,7 @@ function NodeInspector({
       </>
     );
   }
-  const { mesh, sprite, light, camera, particles, audio } = node;
+  const { mesh, sprite, light, camera, particles, audio, ui } = node;
   const body = node.body ?? DEFAULT_BODY;
   const materials = assets?.materials ?? [];
   const scripts = assets?.scripts ?? [];
@@ -326,6 +402,58 @@ function NodeInspector({
   return (
     <>
       {show("Transformação") ? <Section title="Transformação"><TransformFields selection={selection} disabled={locked} onChange={onTransform} /></Section> : null}
+      {ui && show("UI 2D") ? (
+        <Section title={`UI 2D · ${ui.kind}`}>
+          <NumberRow label="Largura (px)" value={ui.width} min={1} max={1920} step={1} onChange={(value) => update((current, id) => current.updateUI(id, { width: Math.max(1, value) }))} />
+          <NumberRow label="Altura (px)" value={ui.height} min={1} max={1080} step={1} onChange={(value) => update((current, id) => current.updateUI(id, { height: Math.max(1, value) }))} />
+          {(["text", "button", "textfield", "checkbox"] as string[]).includes(ui.kind) ? (
+            <div className="prop-row"><span>Texto</span><input className="prop-text" value={ui.text} onChange={(event) => update((current, id) => current.updateUI(id, { text: event.target.value }))} /></div>
+          ) : null}
+          {ui.kind === "radio" ? (
+            <div className="prop-row"><span>Opções</span><textarea className="prop-textarea" rows={3} value={ui.options.join("\n")} onChange={(event) => update((current, id) => current.updateUI(id, { options: event.target.value.split("\n").map((line) => line.trim()).filter(Boolean) }))} /></div>
+          ) : null}
+          {(["image", "sprite", "animation2d"] as string[]).includes(ui.kind) ? (
+            <SelectRow label="Textura" value={ui.textureId ?? ""} options={[{ value: "", label: "Nenhuma" }, ...(assets?.textures ?? []).map((texture) => ({ value: texture.id, label: texture.name }))]} onChange={(value) => update((current, id) => current.updateUI(id, { textureId: value || null }))} />
+          ) : null}
+          <ColorRow label="Cor" value={ui.color} onChange={(value) => update((current, id) => current.updateUI(id, { color: value }))} />
+          <div className="prop-row"><span>Fundo</span><div className="color-field"><input type="color" value={ui.background === "transparent" ? "#000000" : ui.background} onChange={(event) => update((current, id) => current.updateUI(id, { background: event.target.value }))} /><code>{ui.background}</code></div></div>
+          <ColorRow label="Borda" value={ui.borderColor} onChange={(value) => update((current, id) => current.updateUI(id, { borderColor: value }))} />
+          <NumberRow label="Espessura da borda" value={ui.borderWidth} min={0} max={20} step={1} onChange={(value) => update((current, id) => current.updateUI(id, { borderWidth: value }))} />
+          <NumberRow label="Raio" value={ui.radius} min={0} max={400} step={1} onChange={(value) => update((current, id) => current.updateUI(id, { radius: value }))} />
+          <NumberRow label="Tamanho da fonte" value={ui.fontSize} min={6} max={200} step={1} onChange={(value) => update((current, id) => current.updateUI(id, { fontSize: value }))} />
+          <NumberRow label="Peso da fonte" value={ui.fontWeight} min={100} max={900} step={100} onChange={(value) => update((current, id) => current.updateUI(id, { fontWeight: value }))} />
+          <SelectRow label="Alinhamento" value={ui.align} options={[{ value: "left", label: "Esquerda" }, { value: "center", label: "Centro" }, { value: "right", label: "Direita" }]} onChange={(value) => update((current, id) => current.updateUI(id, { align: value as "left" | "center" | "right" }))} />
+          {ui.kind === "progress" || ui.kind === "slider" ? <>
+            <NumberRow label="Valor" value={ui.value} min={ui.min} max={ui.max} step={ui.step} slider onChange={(value) => update((current, id) => current.updateUI(id, { value }))} />
+            <NumberRow label="Mínimo" value={ui.min} step={ui.step} onChange={(value) => update((current, id) => current.updateUI(id, { min: value }))} />
+            <NumberRow label="Máximo" value={ui.max} step={ui.step} onChange={(value) => update((current, id) => current.updateUI(id, { max: value }))} />
+            <NumberRow label="Passo" value={ui.step} min={0.001} step={0.1} onChange={(value) => update((current, id) => current.updateUI(id, { step: Math.max(0.001, value) }))} />
+          </> : null}
+          {ui.kind === "checkbox" ? <ToggleRow label="Marcado" value={ui.checked} onChange={(value) => update((current, id) => current.updateUI(id, { checked: value }))} /> : null}
+          {ui.kind === "radio" ? <NumberRow label="Selecionado" value={ui.selected} min={0} max={Math.max(0, ui.options.length - 1)} step={1} onChange={(value) => update((current, id) => current.updateUI(id, { selected: Math.round(value) }))} /> : null}
+          {ui.kind === "scrollbar" ? <>
+            <SelectRow label="Direção" value={ui.direction} options={[{ value: "horizontal", label: "Horizontal" }, { value: "vertical", label: "Vertical" }]} onChange={(value) => update((current, id) => current.updateUI(id, { direction: value as "horizontal" | "vertical", width: value === "vertical" ? 18 : 240, height: value === "vertical" ? 240 : 18 }))} />
+            <NumberRow label="Rolagem" value={ui.scrollValue} min={0} max={1} step={0.01} slider onChange={(value) => update((current, id) => current.updateUI(id, { scrollValue: value }))} />
+          </> : null}
+          {ui.kind === "tilemap" ? <>
+            <NumberRow label="Colunas" value={ui.tileColumns} min={1} max={64} step={1} onChange={(value) => update((current, id) => current.updateUI(id, { tileColumns: Math.round(value) }))} />
+            <NumberRow label="Linhas" value={ui.tileRows} min={1} max={64} step={1} onChange={(value) => update((current, id) => current.updateUI(id, { tileRows: Math.round(value) }))} />
+            <NumberRow label="Tamanho do tile" value={ui.tileSize} min={4} max={256} step={1} onChange={(value) => update((current, id) => current.updateUI(id, { tileSize: Math.round(value) }))} />
+            <div className="prop-row"><span>Padrão</span><input className="prop-text" value={ui.tiles.join(",")} onChange={(event) => update((current, id) => current.updateUI(id, { tiles: event.target.value.split(",").map((value) => Number(value.trim()) || 0) }))} /></div>
+            <Action onClick={() => update((current, id) => current.updateUI(id, { tiles: Array.from({ length: ui.tileColumns * ui.tileRows }, (_, index) => (index % 7 === 0 || index % 11 === 0 ? 1 : 0)) }))}>Gerar padrão de tiles</Action>
+          </> : null}
+          {ui.kind === "animation2d" ? <>
+            <NumberRow label="Quadros por segundo" value={ui.frameRate} min={1} max={60} step={1} onChange={(value) => update((current, id) => current.updateUI(id, { frameRate: Math.max(1, value) }))} />
+            <div className="prop-row"><span>Adicionar quadro</span><select className="prop-select" value="" onChange={(event) => { if (event.target.value) update((current, id) => current.updateUI(id, { frames: [...ui.frames, event.target.value] })); }}>
+              <option value="">Selecionar textura...</option>
+              {(assets?.textures ?? []).map((texture) => <option key={texture.id} value={texture.id}>{texture.name}</option>)}
+            </select></div>
+            <div className="prop-row"><span>Quadros ({ui.frames.length})</span><div className="inline-actions"><button type="button" className="ghost-btn" onClick={() => update((current, id) => current.updateUI(id, { frames: ui.frames.slice(0, -1) }))} disabled={ui.frames.length === 0}>Remover último</button></div></div>
+          </> : null}
+          {ui.kind === "shape" ? <SelectRow label="Forma" value={ui.shape} options={[{ value: "rect", label: "Retângulo" }, { value: "ellipse", label: "Elipse" }]} onChange={(value) => update((current, id) => current.updateUI(id, { shape: value as "rect" | "ellipse" }))} /> : null}
+          <NumberRow label="Opacidade" value={ui.opacity} min={0} max={1} step={0.01} slider onChange={(value) => update((current, id) => current.updateUI(id, { opacity: value }))} />
+        </Section>
+      ) : null}
       {mesh && show("Malha") ? (
         <Section title="Malha">
           <SelectRow label="Forma" value={mesh.primitive} options={[

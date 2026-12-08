@@ -13,6 +13,7 @@ export interface TreeViewNode {
   name: string;
   type: NodeType;
   visible: boolean;
+  uiKind?: string;
   expandable: boolean;
   children: TreeViewNode[];
 }
@@ -84,6 +85,7 @@ export const toTree = (node: {
   name: node.name,
   type: node.type,
   visible: node.visible,
+  uiKind: "uiKind" in node ? (node as { uiKind?: string }).uiKind : undefined,
   expandable: node.children.length > 0,
   children: node.children.map((child) => toTree(child as never)),
 });

@@ -1,58 +1,42 @@
 import { useEffect, useRef, useState } from "react";
 import type { GameEngine } from "../../engine/pro/GameEngine";
-import type {
-  AnimationClip,
-  AssetKind,
-  LogEntry,
-  PhysicsInfo,
-  SceneSettings,
-  TrackProperty,
-} from "../../engine/pro/types";
+import type { AnimationClip, LogEntry, PhysicsInfo, SceneSettings } from "../../engine/pro/types";
 import type { AssetFolderView, StatsView, StudioSelection } from "./viewTypes";
+import { FileExplorer } from "./FileExplorer";
+import { AnimationStudio } from "./AnimationStudio";
+import { UI_RESOURCES } from "../../engine/pro/uiResources";
 import {
-  IconArrowLeft,
-  IconBolt,
+  IconChevronDown,
   IconChevronRight,
-  IconCode,
+  IconClose,
   IconCube,
   IconFilm,
-  IconFolder,
-  IconImage,
-  IconMusic,
-  IconPause,
+  IconGrid,
+  IconLayers,
   IconPlay,
   IconPlus,
   IconStop,
-  IconTrash,
 } from "../icons";
 
-export type DockTab = "arquivos" | "materiais" | "console" | "depurador" | "animacao" | "shader" | "fisica";
+export type DockTab = "arquivos" | "materiais" | "console" | "depurador" | "animacao" | "shader" | "fisica" | "2d";
 
 const TABS: Array<{ id: DockTab; label: string }> = [
-  { id: "arquivos", label: "Arquivos" },
+  { id: "arquivos", label: "Explorador" },
+  { id: "animacao", label: "Animation Studio" },
+  { id: "2d", label: "Recursos 2D" },
   { id: "materiais", label: "Materiais" },
   { id: "console", label: "Saída" },
-  { id: "animacao", label: "Animação" },
-  { id: "shader", label: "Blueprints" },
+  { id: "depurador", label: "Depurador" },
+  { id: "shader", label: "Shaders" },
+  { id: "fisica", label: "Física" },
 ];
 
-const FOLDERS: Record<string, { label: string; accept?: string }> = {
-  textures: { label: "Texturas", accept: "image/*" },
-  materials: { label: "Materiais" },
-  shaders: { label: "Shaders" },
-  models: { label: "Modelos", accept: ".fbx,.obj,.dae,.gltf,.glb,.stl,.mtl,.bin,model/gltf-binary,model/gltf+json,image/*" },
-  scripts: { label: "Scripts" },
-  audio: { label: "Áudio", accept: "audio/*" },
-};
+const DEFAULT_LAYOUT: Array<{ id: DockTab; width: number; minimized: boolean }> = [
+  { id: "arquivos", width: 440, minimized: false },
+  { id: "animacao", width: 560, minimized: false },
+];
 
-function assetIcon(kind: AssetKind) {
-  if (kind === "textures") return <IconImage size={18} />;
-  if (kind === "materials") return <IconBolt size={18} />;
-  if (kind === "shaders" || kind === "scripts") return <IconCode size={18} />;
-  if (kind === "models") return <IconCube size={18} />;
-  if (kind === "audio") return <IconMusic size={18} />;
-  return <IconImage size={18} />;
-}
+const LAYOUT_KEY = "pixel_studio_dock_layout_v2";
 
 function LogList({ logs }: { logs: LogEntry[] }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -98,49 +82,104 @@ interface StudioDockProps {
 }
 
 export function StudioDock({
-  open, status, tone, tab, onTab, onClose, engine, assets, logs, animations, selection, stats, playing, paused, physics, sceneSettings, onRefresh, onNotify, onModelFiles, height, onResizeStart,
+  open, status, tone, tab, onTab, onClose, engine, logs, animations, selection, stats, playing, paused, physics, sceneSettings, onRefresh, onNotify, onModelFiles, height, onResizeStart,
 }: StudioDockProps) {
-  const [folderId, setFolderId] = useState<string | null>(null);
-  const [command, setCommand] = useState("");
-  const [history, setHistory] = useState<string[]>([]);
-  const [historyIndex, setHistoryIndex] = useState(-1);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const folder = folderId ? assets.find((item) => item.id === folderId) : undefined;
-  const total = assets.reduce((sum, item) => sum + item.items.length, 0);
+  const [layout, setLayout] = useState<Array<{ id: DockTab; width: number; minimized: boolean }>>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(LAYOUT_KEY) || "null") as Array<{ id: DockTab; width: number; minimized: boolean }> | null;
+      if (Array.isArray(saved) && saved.length) return saved.filter((panel) => TABS.some((item) => item.id === panel.id));
+    } catch { /* ignore invalid layout */ }
+    return DEFAULT_LAYOUT;
+  });
+  const [active, setActive] = useState<DockTab>(tab);
+  const [compact, setCompact] = useState(() => window.matchMedia("(max-width: 820px)").matches);
+  const [panelMenu, setPanelMenu] = useState(false);
+  const [draggedPanel, setDraggedPanel] = useState<DockTab | null>(null);
 
   useEffect(() => {
-    if (tab === "materiais") setFolderId("materials");
-  }, [tab]);
+    const query = window.matchMedia("(max-width: 820px)");
+    const update = () => setCompact(query.matches);
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
 
-  const runCommand = () => {
-    const value = command.trim();
-    if (!value || !engine) return;
-    engine.runCommand(value);
-    setHistory((current) => [...current.slice(-49), value]);
-    setHistoryIndex(-1);
-    setCommand("");
+  useEffect(() => {
+    localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout));
+  }, [layout]);
+
+  useEffect(() => {
+    setActive(tab);
+    if (!open) return;
+    setLayout((current) => current.some((panel) => panel.id === tab)
+      ? current.map((panel) => (panel.id === tab ? { ...panel, minimized: false } : panel))
+      : [...current, { id: tab, width: 460, minimized: false }]);
+  }, [tab, open]);
+
+  const openPanel = (id: DockTab) => {
+    setActive(id);
+    setLayout((current) => current.some((panel) => panel.id === id)
+      ? current.map((panel) => (panel.id === id ? { ...panel, minimized: false } : panel))
+      : [...current, { id, width: 460, minimized: false }]);
+    if (!open) onTab(id);
   };
 
-  const importFiles = (files: File[]) => {
-    const file = files[0];
-    if (!engine || !folderId || !file) return;
-    if (folderId === "models") {
-      onModelFiles?.(files);
-      return;
+  const closePanel = (id: DockTab) => {
+    setLayout((current) => {
+      const next = current.filter((panel) => panel.id !== id);
+      return next.length ? next : [{ id: "arquivos", width: 440, minimized: false }];
+    });
+    if (active === id) {
+      const next = layout.find((panel) => panel.id !== id);
+      if (next) setActive(next.id);
     }
-    if (folderId === "textures") void engine.importTexture(file);
-    else if (folderId === "audio") void engine.importAudio(file);
-    onNotify(`Importando ${file.name}`);
-    window.setTimeout(onRefresh, 250);
   };
 
-  const createAsset = () => {
-    if (!engine) return;
-    if (folderId === "materials") engine.createMaterial();
-    else if (folderId === "shaders") engine.createShader();
-    else if (folderId === "scripts") engine.createScript();
-    else if (folderId === "textures") engine.createTextureProcedural("checker", "#8ec9ff", "#3d5fa8", 256, "Textura");
-    onRefresh();
+  const toggleMinimize = (id: DockTab) => {
+    setLayout((current) => current.map((panel) => (panel.id === id ? { ...panel, minimized: !panel.minimized } : panel)));
+  };
+
+  const beginPanelResize = (id: DockTab, event: { clientX: number; preventDefault: () => void }) => {
+    event.preventDefault();
+    const startX = event.clientX;
+    const startWidth = layout.find((panel) => panel.id === id)?.width ?? 440;
+    document.body.classList.add("is-resizing-panels");
+    const move = (moveEvent: PointerEvent) => {
+      setLayout((current) => current.map((panel) => (panel.id === id ? { ...panel, width: Math.min(900, Math.max(260, startWidth + moveEvent.clientX - startX)) } : panel)));
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      document.body.classList.remove("is-resizing-panels");
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+
+  const reorder = (from: DockTab, to: DockTab) => {
+    if (from === to) return;
+    setLayout((current) => {
+      const fromIndex = current.findIndex((panel) => panel.id === from);
+      const toIndex = current.findIndex((panel) => panel.id === to);
+      if (fromIndex < 0 || toIndex < 0) return current;
+      const next = [...current];
+      const [moved] = next.splice(fromIndex, 1);
+      next.splice(toIndex, 0, moved);
+      return next;
+    });
+  };
+
+  const visiblePanels = compact ? layout.filter((panel) => panel.id === active) : layout;
+  const panelLabel = (id: DockTab) => TABS.find((item) => item.id === id)?.label ?? id;
+
+  const renderPanel = (id: DockTab) => {
+    if (id === "arquivos") return <FileExplorer engine={engine} onRefresh={onRefresh} onNotify={onNotify} onModelFiles={(files) => onModelFiles?.(files)} onOpenAnimation={() => openPanel("animacao")} />;
+    if (id === "materiais") return <FileExplorer engine={engine} initialKind="materials" onRefresh={onRefresh} onNotify={onNotify} onModelFiles={(files) => onModelFiles?.(files)} onOpenAnimation={() => openPanel("animacao")} />;
+    if (id === "animacao") return <AnimationStudio engine={engine} clips={animations} selection={selection} onRefresh={onRefresh} onNotify={onNotify} />;
+    if (id === "2d") return <UIResourcesPanel engine={engine} onRefresh={onRefresh} onNotify={onNotify} />;
+    if (id === "console") return <ConsolePanel engine={engine} logs={logs} />;
+    if (id === "depurador") return <DebuggerPanel engine={engine} stats={stats} physics={physics} sceneSettings={sceneSettings} selection={selection} />;
+    if (id === "shader") return <ShaderTab engine={engine} selection={selection} onRefresh={onRefresh} />;
+    return <PhysicsTab engine={engine} physics={physics} settings={sceneSettings} playing={playing} paused={paused} onRefresh={onRefresh} />;
   };
 
   return (
@@ -149,244 +188,168 @@ export function StudioDock({
       <header className="studio-dock__tabs">
         <div className="studio-dock__tablist" role="tablist" aria-label="Painéis inferiores">
           {TABS.map((item) => (
-            <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} className={`dock-tab${tab === item.id ? " is-active" : ""}`} onClick={() => onTab(item.id)}>
+            <button key={item.id} type="button" role="tab" aria-selected={active === item.id && open} className={`dock-tab${active === item.id && open ? " is-active" : ""}`} onClick={() => { openPanel(item.id); if (open && active === item.id) onTab(item.id); }}>
               {item.label}
             </button>
           ))}
         </div>
         <div className="studio-dock__status"><span className={`studio-dock__dot studio-dock__dot--${tone}`} /><span>{stats?.fps ?? 0} FPS</span><span>·</span><span>{status}</span></div>
-        <button type="button" className={`studio-dock__collapse${open ? " is-open" : ""}`} onClick={onClose} aria-label={open ? "Recolher painel inferior" : "Abrir painel inferior"}><IconChevronRight size={15} /></button>
+        <div className="studio-dock__layout">
+          <button type="button" className={`studio-dock__icon${panelMenu ? " is-active" : ""}`} onClick={() => setPanelMenu((value) => !value)} title="Gerenciar painéis" aria-label="Gerenciar painéis"><IconLayers size={14} /></button>
+          <button type="button" className={`studio-dock__collapse${open ? " is-open" : ""}`} onClick={onClose} aria-label={open ? "Recolher painel inferior" : "Abrir painel inferior"}><IconChevronRight size={15} /></button>
+        </div>
+        {panelMenu ? (
+          <div className="dock-panel-menu">
+            {TABS.map((item) => {
+              const isOpen = layout.some((panel) => panel.id === item.id);
+              return (
+                <button key={item.id} type="button" className="dock-panel-menu__item" onClick={() => { if (isOpen) closePanel(item.id); else openPanel(item.id); }}>
+                  <span className={isOpen ? "is-checked" : ""}>{isOpen ? "✓" : ""}</span>{item.label}
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
       </header>
-      {open ? <div className="studio-dock__body">
-        {tab === "arquivos" || tab === "materiais" ? (
-          <div className="files">
-            <div className="files__toolbar">
-              <div className="files__breadcrumb">
-                {folder ? (
-                  <>
-                    <button type="button" className="files__back" onClick={() => setFolderId(null)} aria-label="Voltar"><IconArrowLeft size={14} /></button>
-                    <span>res://</span><IconChevronRight size={12} /><span>{FOLDERS[folder.id]?.label}</span>
-                  </>
-                ) : <><IconFolder size={14} /><span>res://</span></>}
-              </div>
-              <div className="files__actions">
-                {folder && FOLDERS[folder.id]?.accept ? (
-                  <>
-                    <input ref={inputRef} type="file" multiple={folder.id === "models"} accept={FOLDERS[folder.id].accept} style={{ display: "none" }} onChange={(event) => { const files = Array.from(event.target.files ?? []); if (files.length > 0) importFiles(files); event.target.value = ""; }} />
-                    <button type="button" className="files__refresh" onClick={() => inputRef.current?.click()} title="Importar arquivo"><IconPlus size={14} /> Importar</button>
-                  </>
-                ) : null}
-                {folder && ["textures", "materials", "shaders", "scripts"].includes(folder.id) ? (
-                  <button type="button" className="files__refresh" onClick={createAsset} title="Criar recurso"><IconPlus size={14} /> Criar</button>
-                ) : null}
-              </div>
-            </div>
-            {folder ? (
-              folder.items.length === 0 ? <p className="panel-empty">Nenhum recurso em {FOLDERS[folder.id]?.label}. Use Importar ou Criar.</p> : (
-                <div className="files__grid">
-                  {folder.items.map((item) => (
-                    <button key={item.id} type="button" className="file-card" onClick={() => { engine?.selectAsset(item.folder, item.id); onRefresh(); }}>
-                      <span className={`file-card__thumb file-card__thumb--${item.folder}`}>{item.preview ? <img src={item.preview} alt={item.name} /> : assetIcon(item.folder)}</span>
-                      <span className="file-card__name">{item.name}</span>
-                      <span className="file-card__meta">{item.meta ?? item.folder}</span>
-                    </button>
-                  ))}
+      {open ? (
+        <div className={`studio-dock__body dock-panels${compact ? " dock-panels--compact" : ""}`}>
+          {visiblePanels.map((panel) => (
+            <div
+              key={panel.id}
+              className={`dock-panel${panel.minimized ? " is-minimized" : ""}${active === panel.id ? " is-active" : ""}`}
+              style={compact ? undefined : { width: panel.minimized ? 44 : panel.width }}
+              onDragOver={(event) => { if (draggedPanel) event.preventDefault(); }}
+              onDrop={() => { if (draggedPanel) { reorder(draggedPanel, panel.id); setDraggedPanel(null); } }}
+            >
+              <header
+                className="dock-panel__head"
+                draggable
+                onDragStart={(event) => { setDraggedPanel(panel.id); event.dataTransfer.setData("application/x-pixel-dock", panel.id); event.dataTransfer.effectAllowed = "move"; }}
+                onDragEnd={() => setDraggedPanel(null)}
+                onClick={() => setActive(panel.id)}
+              >
+                <span className="dock-panel__grip">⋮⋮</span>
+                <span className="dock-panel__title">{panelLabel(panel.id)}</span>
+                <div className="dock-panel__controls">
+                  <button type="button" onClick={(event) => { event.stopPropagation(); toggleMinimize(panel.id); }} title={panel.minimized ? "Restaurar painel" : "Minimizar painel"} aria-label={panel.minimized ? "Restaurar painel" : "Minimizar painel"}>{panel.minimized ? <IconChevronDown size={13} /> : <IconChevronRight size={13} />}</button>
+                  <button type="button" onClick={(event) => { event.stopPropagation(); closePanel(panel.id); }} title="Fechar painel" aria-label="Fechar painel"><IconClose size={12} /></button>
                 </div>
-              )
-            ) : (
-              <>
-                <div className="files__grid">
-                  {assets.map((group) => (
-                    <button key={group.id} type="button" className="file-card file-card--folder" onClick={() => setFolderId(group.id)}>
-                      <span className="file-card__thumb file-card__folder"><IconFolder size={26} /></span>
-                      <span className="file-card__name">{group.name}</span>
-                      <span className="file-card__meta">{group.items.length} {group.items.length === 1 ? "item" : "itens"}</span>
-                    </button>
-                  ))}
-                </div>
-                <div className="files__status">{assets.length} pastas · {total} recursos</div>
-              </>
-            )}
-          </div>
-        ) : null}
-
-        {tab === "console" ? (
-          <div className="console">
-            <LogList logs={logs} />
-            <input
-              className="console__input"
-              value={command}
-              placeholder="stats · help · play · gravity 0 -9.81 0"
-              onChange={(event) => setCommand(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") runCommand();
-                else if (event.key === "ArrowUp" && history.length) {
-                  const index = historyIndex < 0 ? history.length - 1 : Math.max(0, historyIndex - 1);
-                  setHistoryIndex(index);
-                  setCommand(history[index] ?? "");
-                } else if (event.key === "ArrowDown" && historyIndex >= 0) {
-                  const index = Math.min(history.length - 1, historyIndex + 1);
-                  setHistoryIndex(index);
-                  setCommand(history[index] ?? "");
-                }
-              }}
-              aria-label="Comando do console"
-            />
-          </div>
-        ) : null}
-
-        {tab === "depurador" ? (
-          <div className="debugger">
-            <div className="debugger__block">
-              <h3>Renderizador</h3>
-              <div className="debug-row"><span>API</span><code>{engine?.getRendererName() ?? "—"}</code></div>
-              <div className="debug-row"><span>Draw calls</span><code>{stats?.drawCalls ?? 0}</code></div>
-              <div className="debug-row"><span>Triângulos</span><code>{stats?.triangles ?? 0}</code></div>
-              <div className="debug-row"><span>FPS</span><code>{stats?.fps ?? 0}</code></div>
-              <div className="debug-row"><span>CPU</span><code>{stats?.cpuMs ?? 0} ms</code></div>
+              </header>
+              {!panel.minimized ? <div className="dock-panel__content">{renderPanel(panel.id)}</div> : null}
+              {!compact && !panel.minimized ? <div className="dock-panel__resizer" onPointerDown={(event) => beginPanelResize(panel.id, event)} /> : null}
             </div>
-            <div className="debugger__block">
-              <h3>Cena</h3>
-              <div className="debug-row"><span>Workspace</span><code>{engine?.getWorkspace().toUpperCase() ?? "—"}</code></div>
-              <div className="debug-row"><span>Nós</span><code>{stats?.nodes ?? 0}</code></div>
-              <div className="debug-row"><span>Corpos</span><code>{physics?.bodies.length ?? 0}</code></div>
-              <div className="debug-row"><span>Colisões</span><code>{physics?.collisions ?? 0}</code></div>
-              <div className="debug-row"><span>Gravidade</span><code>{sceneSettings?.gravity.join(", ") ?? "—"}</code></div>
-            </div>
-            <div className="debugger__block">
-              <h3>Seleção</h3>
-              {selection?.kind === "node" ? (
-                <>
-                  <div className="debug-row"><span>Nome</span><code>{selection.name}</code></div>
-                  <div className="debug-row"><span>Tipo</span><code>{selection.type}</code></div>
-                  <div className="debug-row"><span>Posição</span><code>{selection.position.join(", ")}</code></div>
-                  <div className="debug-row"><span>Rotação</span><code>{selection.rotation.join(", ")}</code></div>
-                  <div className="debug-row"><span>Escala</span><code>{selection.scale.join(", ")}</code></div>
-                </>
-              ) : <p className="panel-empty">Selecione um nó para inspecionar.</p>}
-            </div>
-          </div>
-        ) : null}
-
-        {tab === "animacao" ? <AnimationTab engine={engine} animations={animations} selection={selection} onRefresh={onRefresh} onNotify={onNotify} /> : null}
-        {tab === "shader" ? <ShaderTab engine={engine} selection={selection} onRefresh={onRefresh} /> : null}
-        {tab === "fisica" ? <PhysicsTab engine={engine} physics={physics} settings={sceneSettings} playing={playing} paused={paused} onRefresh={onRefresh} /> : null}
-      </div> : null}
+          ))}
+        </div>
+      ) : null}
     </section>
   );
 }
 
-function AnimationTab({ engine, animations, selection, onRefresh, onNotify }: { engine: GameEngine | null; animations: AnimationClip[]; selection: StudioSelection | null; onRefresh: () => void; onNotify: (message: string) => void }) {
-  const [clipId, setClipId] = useState(animations[0]?.id ?? "");
-  const [time, setTime] = useState(0);
-  const [previewing, setPreviewing] = useState(false);
-  const clip = animations.find((item) => item.id === clipId) ?? animations[0];
-
-  useEffect(() => {
-    if (animations.length && !animations.some((item) => item.id === clipId)) setClipId(animations[0].id);
-  }, [animations, clipId]);
-
-  useEffect(() => {
-    if (!engine || !clip) return;
-    engine.setPreviewClip(clip.id);
-    engine.setPreviewTime(0);
-    setTime(0);
-    setPreviewing(false);
-  }, [engine, clip?.id]);
-
-  useEffect(() => {
-    if (!previewing || !clip || !engine) return;
-    const interval = window.setInterval(() => {
-      setTime((current) => {
-        const next = current + 0.04;
-        const wrapped = next > clip.duration ? (clip.loop ? next % Math.max(0.001, clip.duration) : clip.duration) : next;
-        engine.setPreviewTime(wrapped);
-        if (wrapped >= clip.duration && !clip.loop) setPreviewing(false);
-        return wrapped;
-      });
-    }, 40);
-    return () => window.clearInterval(interval);
-  }, [previewing, clip, engine]);
-
-  const nodeId = selection?.kind === "node" ? selection.id : null;
-  const nodeName = (id: string): string => {
-    const find = (nodes: Array<{ id: string; name: string; children: Array<never> }>): string | null => {
-      for (const node of nodes) {
-        if (node.id === id) return node.name;
-        const found = find(node.children);
-        if (found) return found;
-      }
-      return null;
-    };
-    return find((engine?.getTree() ?? []) as never) ?? "Nó";
-  };
-
-  const addKey = (property: TrackProperty) => {
-    if (!engine || !clip || !nodeId) return;
-    engine.setPreviewTime(time);
-    engine.addKeyframe(clip.id, nodeId, property);
+function UIResourcesPanel({ engine, onRefresh, onNotify }: { engine: GameEngine | null; onRefresh: () => void; onNotify: (message: string) => void }) {
+  const workspace = engine?.getWorkspace() ?? "3d";
+  const add = (kind: (typeof UI_RESOURCES)[number]["kind"]) => {
+    if (!engine) return;
+    if (workspace !== "2d") {
+      onNotify("Abra ou crie uma cena 2D para usar recursos de UI.");
+      return;
+    }
+    engine.addUI(kind);
+    onNotify(`${UI_RESOURCES.find((item) => item.kind === kind)?.label ?? "Recurso"} adicionado à cena 2D`);
     onRefresh();
-    onNotify("Keyframe criado");
   };
-
-  if (!clip) {
-    return (
-      <div className="animation">
-        <p className="panel-empty">Nenhuma animação nesta cena.</p>
-        <button type="button" className="animation-action" onClick={() => { engine?.createClip(); onRefresh(); }}>Criar animação</button>
-      </div>
-    );
-  }
-
   return (
-    <div className="animation">
-      <div className="animation__clips">
-        {animations.map((item) => (
-          <button key={item.id} type="button" className={`clip${clip.id === item.id ? " is-active" : ""}`} onClick={() => setClipId(item.id)}>
-            <span className="clip__icon"><IconFilm size={14} /></span><span className="clip__text">{item.name}</span>
+    <div className="ui-resources">
+      <header className="ui-resources__head">
+        <div><strong>Recursos 2D</strong><span>{workspace === "2d" ? "Clique para adicionar à cena ativa." : "Cena 3D ativa. Alterne para uma cena 2D."}</span></div>
+        <div className="ui-resources__actions">
+          <button type="button" className="anim-button" onClick={() => { engine?.setWorkspace("2d"); onRefresh(); }}><IconGrid size={13} /> Ir para 2D</button>
+          <button type="button" className="anim-button" onClick={() => { engine?.createScene("2d"); onRefresh(); }}><IconPlus size={13} /> Nova cena 2D</button>
+        </div>
+      </header>
+      <div className="ui-resources__grid">
+        {UI_RESOURCES.map((resource) => (
+          <button key={resource.kind} type="button" className={`ui-resource${workspace !== "2d" ? " is-disabled" : ""}`} onClick={() => add(resource.kind)} title={resource.description}>
+            <span className={`ui-resource__icon ui-resource__icon--${resource.kind}`}>{resource.kind === "camera2d" ? <IconGrid size={18} /> : resource.kind === "animation2d" ? <IconFilm size={18} /> : resource.kind === "tilemap" ? <IconGrid size={18} /> : <IconCube size={18} />}</span>
+            <span className="ui-resource__label">{resource.label}</span>
+            <span className="ui-resource__desc">{resource.description}</span>
           </button>
-        ))}
-        <button type="button" className="animation-action" onClick={() => { engine?.createClip(); onRefresh(); }} title="Nova animação"><IconPlus size={14} /></button>
-      </div>
-      <div className="animation__transport">
-        <button type="button" className={`transport-btn${previewing ? " is-active" : ""}`} onClick={() => setPreviewing((value) => !value)} title="Prévia da animação">{previewing ? <IconPause size={14} /> : <IconPlay size={14} />}</button>
-        <button type="button" className="transport-btn" onClick={() => { setPreviewing(false); setTime(0); engine?.setPreviewTime(0); }} title="Parar prévia"><IconStop size={13} /></button>
-        <input type="range" min={0} max={Math.max(0.1, clip.duration)} step={0.01} value={time} onChange={(event) => { const next = Number(event.target.value); setTime(next); setPreviewing(false); engine?.setPreviewTime(next); }} className="timeline-range" />
-        <code className="animation__time">{time.toFixed(2)}s / {clip.duration.toFixed(2)}s</code>
-        <label className="animation-field">Duração<input type="number" min={0.1} step={0.1} value={clip.duration} onChange={(event) => { engine?.updateClip(clip.id, { duration: Number(event.target.value) }); onRefresh(); }} /></label>
-        <label className="animation-check"><input type="checkbox" checked={clip.loop} onChange={(event) => { engine?.updateClip(clip.id, { loop: event.target.checked }); onRefresh(); }} /> Loop</label>
-        <label className="animation-check"><input type="checkbox" checked={clip.autoplay} onChange={(event) => { engine?.updateClip(clip.id, { autoplay: event.target.checked }); onRefresh(); }} /> Auto</label>
-        <button type="button" className="animation-action is-danger" onClick={() => { engine?.deleteClip(clip.id); onRefresh(); }} title="Excluir animação"><IconTrash size={13} /></button>
-      </div>
-      <div className="animation__keys">
-        {nodeId ? (
-          <>
-            <span>Keyframe do nó:</span>
-            {(["position", "rotation", "scale", "opacity", "color", "visible"] as TrackProperty[]).map((property) => (
-              <button key={property} type="button" className="animation-action" onClick={() => addKey(property)}>+ {propertyLabel(property)}</button>
-            ))}
-          </>
-        ) : <span className="animation__hint">Selecione um nó para criar keyframes.</span>}
-      </div>
-      <div className="timeline">
-        {clip.tracks.length === 0 ? <p className="panel-empty">Nenhuma faixa. Selecione um nó e adicione um keyframe.</p> : null}
-        {clip.tracks.map((track) => (
-          <div key={track.id} className="timeline__track">
-            <span className="timeline__label">{nodeName(track.nodeId)} · {propertyLabel(track.property)}</span>
-            <div className="timeline__lane">
-              {track.keys.map((key) => (
-                <button key={key.id} type="button" className="timeline__key" style={{ left: `${Math.min(100, (key.time / Math.max(0.1, clip.duration)) * 100)}%` }} title={`${key.time.toFixed(2)}s — clique para remover`} onClick={() => { engine?.removeKeyframe(clip.id, track.id, key.id); onRefresh(); }} />
-              ))}
-            </div>
-          </div>
         ))}
       </div>
     </div>
   );
 }
 
-function propertyLabel(property: TrackProperty): string {
-  return { position: "Posição", rotation: "Rotação", scale: "Escala", opacity: "Opacidade", color: "Cor", visible: "Visível" }[property];
+function ConsolePanel({ engine, logs }: { engine: GameEngine | null; logs: LogEntry[] }) {
+  const [command, setCommand] = useState("");
+  const [history, setHistory] = useState<string[]>([]);
+  const [historyIndex, setHistoryIndex] = useState(-1);
+  const runCommand = () => {
+    const value = command.trim();
+    if (!value || !engine) return;
+    engine.runCommand(value);
+    setHistory((current) => [...current.slice(-49), value]);
+    setHistoryIndex(-1);
+    setCommand("");
+  };
+  return (
+    <div className="console">
+      <LogList logs={logs} />
+      <input
+        className="console__input"
+        value={command}
+        placeholder="stats · help · play · gravity 0 -9.81 0"
+        onChange={(event) => setCommand(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") runCommand();
+          else if (event.key === "ArrowUp" && history.length) {
+            const index = historyIndex < 0 ? history.length - 1 : Math.max(0, historyIndex - 1);
+            setHistoryIndex(index);
+            setCommand(history[index] ?? "");
+          } else if (event.key === "ArrowDown" && historyIndex >= 0) {
+            const index = Math.min(history.length - 1, historyIndex + 1);
+            setHistoryIndex(index);
+            setCommand(history[index] ?? "");
+          }
+        }}
+        aria-label="Comando do console"
+      />
+    </div>
+  );
+}
+
+function DebuggerPanel({ engine, stats, physics, sceneSettings, selection }: { engine: GameEngine | null; stats: StatsView | null; physics: PhysicsInfo | null; sceneSettings: SceneSettings | null; selection: StudioSelection | null }) {
+  return (
+    <div className="debugger">
+      <div className="debugger__block">
+        <h3>Renderizador</h3>
+        <div className="debug-row"><span>API</span><code>{engine?.getRendererName() ?? "—"}</code></div>
+        <div className="debug-row"><span>Draw calls</span><code>{stats?.drawCalls ?? 0}</code></div>
+        <div className="debug-row"><span>Triângulos</span><code>{stats?.triangles ?? 0}</code></div>
+        <div className="debug-row"><span>FPS</span><code>{stats?.fps ?? 0}</code></div>
+        <div className="debug-row"><span>CPU</span><code>{stats?.cpuMs ?? 0} ms</code></div>
+      </div>
+      <div className="debugger__block">
+        <h3>Cena</h3>
+        <div className="debug-row"><span>Workspace</span><code>{engine?.getWorkspace().toUpperCase() ?? "—"}</code></div>
+        <div className="debug-row"><span>Nós</span><code>{stats?.nodes ?? 0}</code></div>
+        <div className="debug-row"><span>Corpos</span><code>{physics?.bodies.length ?? 0}</code></div>
+        <div className="debug-row"><span>Colisões</span><code>{physics?.collisions ?? 0}</code></div>
+        <div className="debug-row"><span>Gravidade</span><code>{sceneSettings?.gravity.join(", ") ?? "—"}</code></div>
+      </div>
+      <div className="debugger__block">
+        <h3>Seleção</h3>
+        {selection?.kind === "node" ? (
+          <>
+            <div className="debug-row"><span>Nome</span><code>{selection.name}</code></div>
+            <div className="debug-row"><span>Tipo</span><code>{selection.type}</code></div>
+            <div className="debug-row"><span>Posição</span><code>{selection.position.join(", ")}</code></div>
+            <div className="debug-row"><span>Rotação</span><code>{selection.rotation.join(", ")}</code></div>
+            <div className="debug-row"><span>Escala</span><code>{selection.scale.join(", ")}</code></div>
+          </>
+        ) : <p className="panel-empty">Selecione um nó para inspecionar.</p>}
+      </div>
+    </div>
+  );
 }
 
 function ShaderTab({ engine, selection, onRefresh }: { engine: GameEngine | null; selection: StudioSelection | null; onRefresh: () => void }) {

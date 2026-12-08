@@ -309,7 +309,7 @@ export default function App() {
               setHistoryIndex(0);
             }}
           >
-            Reabrir Pixel
+            Reabrir Real Engine
           </button>
         </div>
       ) : (

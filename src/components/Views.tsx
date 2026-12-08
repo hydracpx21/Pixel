@@ -153,7 +153,7 @@ export function SettingsView({ settings, onToggle, onClearData }: SettingsViewPr
       <header className="page__header">
         <div>
           <h1>Configurações</h1>
-          <p>Ajuste o Pixel ao seu jeito de trabalhar.</p>
+          <p>Ajuste o Real Engine ao seu jeito de trabalhar.</p>
         </div>
       </header>
 
@@ -162,7 +162,7 @@ export function SettingsView({ settings, onToggle, onClearData }: SettingsViewPr
         <div className="settings-row">
           <div>
             <strong>Tema</strong>
-            <span>O tema escuro é o padrão do Pixel.</span>
+            <span>O tema escuro é o padrão do Real Engine.</span>
           </div>
           <span className="settings-value">Escuro</span>
         </div>
@@ -235,7 +235,7 @@ export function AboutView() {
     <div className="page page--narrow">
       <div className="about-hero">
         <div>
-          <h1>Pixel Engine</h1>
+          <h1>Real Engine</h1>
           <p>Um estúdio de mundos 3D com alma de anime.</p>
         </div>
         <span className="about-hero__version">1.0.0</span>
@@ -263,7 +263,7 @@ export function AboutView() {
         <h2>Créditos</h2>
         <div className="settings-row">
           <div>
-            <strong>Pixel Engine</strong>
+            <strong>Real Engine</strong>
             <span>Feito para criadores de mundos.</span>
           </div>
           <span className="settings-value">© 2026</span>

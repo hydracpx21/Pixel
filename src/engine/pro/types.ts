@@ -8,7 +8,9 @@ export type NodeType =
   | "camera"
   | "sprite"
   | "audio"
-  | "particles";
+  | "particles"
+  | "folder"
+  | "ui";
 
 export type PrimitiveKind =
   | "box"
@@ -33,6 +35,67 @@ export type AssetKind =
   | "models"
   | "scripts"
   | "audio";
+
+export type AssetFolderKind = AssetKind | "scenes" | "animations";
+
+export interface AssetFolder {
+  id: string;
+  name: string;
+  kind: AssetFolderKind;
+  parentId: string | null;
+}
+
+export type UIKind =
+  | "sprite"
+  | "image"
+  | "text"
+  | "button"
+  | "panel"
+  | "container"
+  | "progress"
+  | "scrollbar"
+  | "textfield"
+  | "checkbox"
+  | "radio"
+  | "slider"
+  | "tilemap"
+  | "camera2d"
+  | "animation2d"
+  | "shape";
+
+export interface UIComponent {
+  kind: UIKind;
+  width: number;
+  height: number;
+  text: string;
+  textureId: string | null;
+  color: string;
+  background: string;
+  borderColor: string;
+  borderWidth: number;
+  radius: number;
+  fontSize: number;
+  fontWeight: number;
+  align: "left" | "center" | "right";
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  checked: boolean;
+  options: string[];
+  selected: number;
+  direction: "horizontal" | "vertical";
+  scrollValue: number;
+  tileSize: number;
+  tileColumns: number;
+  tileRows: number;
+  tiles: number[];
+  animationClipId: string | null;
+  frameRate: number;
+  frames: string[];
+  shape: "rect" | "ellipse";
+  opacity: number;
+}
 
 export interface MeshComponent {
   primitive: PrimitiveKind;
@@ -132,6 +195,7 @@ export interface NodeData {
   body?: BodyComponent;
   audio?: AudioComponent;
   particles?: ParticleComponent;
+  ui?: UIComponent;
   scripts: ScriptRef[];
 }
 
@@ -147,13 +211,14 @@ export interface Keyframe {
   id: string;
   time: number;
   value: number[] | string | boolean | number;
-  easing: "linear" | "step" | "ease";
+  easing: "linear" | "step" | "ease" | "easeIn" | "easeOut" | "easeInOut";
 }
 
 export interface AnimTrack {
   id: string;
   nodeId: string;
   property: TrackProperty;
+  boneName?: string | null;
   keys: Keyframe[];
 }
 
@@ -163,12 +228,15 @@ export interface AnimationClip {
   duration: number;
   loop: boolean;
   autoplay: boolean;
+  fps?: number;
+  folderId?: string | null;
   tracks: AnimTrack[];
 }
 
 export interface TextureAsset {
   id: string;
   name: string;
+  folderId?: string | null;
   dataUrl: string;
   width: number;
   height: number;
@@ -187,6 +255,7 @@ export interface TextureAsset {
 export interface MaterialAsset {
   id: string;
   name: string;
+  folderId?: string | null;
   kind: "pbr" | "toon" | "unlit" | "shader";
   color: string;
   metalness: number;
@@ -213,6 +282,7 @@ export interface ShaderUniform {
 export interface ShaderAsset {
   id: string;
   name: string;
+  folderId?: string | null;
   vertex: string;
   fragment: string;
   uniforms: ShaderUniform[];
@@ -234,6 +304,7 @@ export interface ModelAssetStats {
 export interface ModelAsset {
   id: string;
   name: string;
+  folderId?: string | null;
   dataUrl: string;
   fileName: string;
   format?: string;
@@ -246,6 +317,7 @@ export interface ModelAsset {
 export interface ScriptAsset {
   id: string;
   name: string;
+  folderId?: string | null;
   code: string;
   compileError: string | null;
 }
@@ -253,6 +325,7 @@ export interface ScriptAsset {
 export interface AudioAsset {
   id: string;
   name: string;
+  folderId?: string | null;
   dataUrl: string;
   fileName: string;
 }
@@ -264,6 +337,7 @@ export interface AssetCollection {
   models: ModelAsset[];
   scripts: ScriptAsset[];
   audio: AudioAsset[];
+  folders: AssetFolder[];
 }
 
 export type WeatherMode = "clear" | "cloudy" | "rain" | "snow" | "storm";
@@ -332,6 +406,7 @@ export interface SceneData {
   id: string;
   name: string;
   workspace: Workspace;
+  folderId?: string | null;
   nodes: NodeData[];
   clips: AnimationClip[];
   settings: SceneSettings;
@@ -359,6 +434,7 @@ export interface TreeNode {
   type: NodeType;
   workspace: Workspace;
   visible: boolean;
+  uiKind?: UIKind;
   children: TreeNode[];
 }
 
@@ -462,6 +538,7 @@ export interface EngineCallbacks {
   onPhysics?: (info: PhysicsInfo) => void;
   onSceneSettings?: (settings: SceneSettings) => void;
   onRenderSettings?: (settings: RenderSettings) => void;
+  onUiEvent?: (nodeId: string, event: string) => void;
 }
 
 export const DEFAULT_SKY: SkySettings = {

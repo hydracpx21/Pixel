@@ -193,6 +193,7 @@ export function createDefaultProject(): ProjectData {
       models: [],
       scripts: [],
       audio: [],
+      folders: [],
     },
     render: { toneMapping: "aces", exposure: 1, shadowType: "pcf", pixelRatio: 1 },
   };

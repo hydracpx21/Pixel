@@ -8,10 +8,13 @@ import type {
   AssetCollection,
   EditorSelection,
   LogEntry,
+  NodeData,
   PhysicsInfo,
   RenderSettings,
   SceneSettings,
   SkySettings,
+  UIComponent,
+  UIKind,
   WeatherMode,
   WeatherSettings,
 } from "../../engine/pro/types";
@@ -19,6 +22,8 @@ import type { AssetFolderView, StatsView, StudioSelection, TreeViewNode } from "
 import { toTree } from "./viewTypes";
 import { HierarchyPanel, InspectorPanel } from "./StudioPanels";
 import { StudioDock, type DockTab } from "./StudioDock";
+import { UIOverlayLayer } from "./UIOverlayLayer";
+import { UI_RESOURCES } from "../../engine/pro/uiResources";
 import { ModelImportDialog } from "./ModelImportDialog";
 import type { TransformPatch } from "./TransformFields";
 import { TouchModeButton } from "../TouchModeButton";
@@ -149,6 +154,9 @@ export function StudioView({ project, onExit, onNewProject }: StudioViewProps) {
   const [, setReady] = useState(false);
   const [tree, setTree] = useState<TreeViewNode | null>(null);
   const [selection, setSelection] = useState<StudioSelection | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [uiNodes, setUiNodes] = useState<NodeData[]>([]);
+  const [dropActive, setDropActive] = useState(false);
   const [assets, setAssets] = useState<AssetFolderView[]>([]);
   const [clips, setClips] = useState<AnimationClip[]>([]);
   const [logs, setLogs] = useState<LogEntry[]>([]);
@@ -171,7 +179,7 @@ export function StudioView({ project, onExit, onNewProject }: StudioViewProps) {
   const [compact, setCompact] = useState(isCompactViewport);
   const [panels, setPanels] = useState(() => {
     const compactViewport = isCompactViewport();
-    return { left: !compactViewport, right: !compactViewport, dock: false };
+    return { left: !compactViewport, right: !compactViewport, dock: !compactViewport };
   });
   const [panelSizes, setPanelSizes] = useState(() => {
     try {
@@ -206,6 +214,7 @@ export function StudioView({ project, onExit, onNewProject }: StudioViewProps) {
     if (!engine) return;
     const treeData = engine.getTree();
     setTree(treeData.length ? toTree(treeData[0]) : null);
+    setUiNodes(engine.getSceneNodes());
     setAssets(toFolders(engine.getAssets()));
     setClips(engine.getClips());
     setLogs(engine.getLogs());
@@ -220,6 +229,7 @@ export function StudioView({ project, onExit, onNewProject }: StudioViewProps) {
   const applySelection = useCallback((next: EditorSelection | null) => {
     if (!next) {
       setSelection(null);
+      setSelectedIds(new Set());
       return;
     }
     if (next.kind === "asset") {
@@ -301,6 +311,7 @@ export function StudioView({ project, onExit, onNewProject }: StudioViewProps) {
           onPhysics: setPhysics,
           onSceneSettings: setSceneSettings,
           onRenderSettings: setRenderSettings,
+          onUiEvent: (id, event) => notify(`UI ${id.slice(0, 6)} · ${event}`),
           onZoom: () => undefined,
         },
         data,
@@ -358,7 +369,7 @@ export function StudioView({ project, onExit, onNewProject }: StudioViewProps) {
     const query = window.matchMedia("(max-width: 820px)");
     const apply = () => {
       setCompact(query.matches);
-      setPanels({ left: !query.matches, right: !query.matches, dock: false });
+      setPanels({ left: !query.matches, right: !query.matches, dock: !query.matches });
     };
     query.addEventListener("change", apply);
     return () => query.removeEventListener("change", apply);
@@ -459,16 +470,121 @@ export function StudioView({ project, onExit, onNewProject }: StudioViewProps) {
     requestAnimationFrame(refresh);
   };
 
-  const addFromPanel = (kind: "group" | "mesh" | "light" | "camera" | "sprite" | "particles" | "audio") => {
-    if (!engine()) return;
-    if (kind === "group") engine()!.addGroup();
-    else if (kind === "mesh") engine()!.addPrimitive("box");
-    else if (kind === "light") engine()!.addLight("directional");
-    else if (kind === "camera") engine()!.addCamera();
-    else if (kind === "sprite") engine()!.addSprite();
-    else if (kind === "particles") engine()!.addParticles();
-    else engine()!.addAudioNode();
+  const addFromPanel = (kind: "group" | "folder" | "mesh" | "light" | "camera" | "sprite" | "particles" | "audio" | UIKind) => {
+    const current = engine();
+    if (!current) return;
+    if (kind === "group") current.addGroup();
+    else if (kind === "folder") current.addFolder();
+    else if (kind === "mesh") current.addPrimitive("box");
+    else if (kind === "light") current.addLight("directional");
+    else if (kind === "camera") current.addCamera();
+    else if (kind === "sprite") current.addSprite();
+    else if (kind === "particles") current.addParticles();
+    else if (kind === "audio") current.addAudioNode();
+    else if (UI_RESOURCES.some((resource) => resource.kind === kind)) current.addUI(kind as UIKind);
     requestAnimationFrame(refresh);
+  };
+
+  const selectTreeNode = (id: string, additive: boolean) => {
+    engine()?.selectNode(id);
+    setSelectedIds((current) => {
+      if (!additive) return new Set([id]);
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const groupSelection = (ids: string[], asFolder: boolean) => {
+    if (!engine()) return;
+    engine()!.groupNodes(ids, asFolder);
+    setSelectedIds(new Set());
+    refresh();
+  };
+
+  const moveNodes = (ids: string[], parentId: string) => {
+    engine()?.moveNodes(ids, parentId);
+    refresh();
+  };
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "g") {
+        event.preventDefault();
+        groupSelection(Array.from(selectedIds), event.shiftKey);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [selectedIds]);
+
+  const renameNodeById = (id: string) => {
+    const node = engine()?.getSceneNodes().find((item) => item.id === id);
+    if (!node) return;
+    const next = window.prompt("Nome do nó", node.name);
+    if (next?.trim()) {
+      engine()?.renameNode(id, next.trim());
+      refresh();
+    }
+  };
+
+  const deleteNodeById = (id: string) => {
+    engine()?.selectNode(id);
+    engine()?.deleteSelectedNode();
+    setSelectedIds(new Set());
+    refresh();
+  };
+
+  const changeUI = (id: string, patch: Partial<UIComponent>) => {
+    engine()?.updateUI(id, patch);
+    refresh();
+  };
+
+  const handleViewportDrop = async (event: React.DragEvent) => {
+    event.preventDefault();
+    setDropActive(false);
+    const current = engine();
+    if (!current) return;
+    const assetPayload = event.dataTransfer.getData("application/x-pixel-asset");
+    if (assetPayload) {
+      try {
+        const payload = JSON.parse(assetPayload) as { kind: string; id: string };
+        if (payload.kind === "models") current.addModelNode(payload.id);
+        else if (payload.kind === "textures") {
+          const selected = current.getSelection();
+          if (selected?.kind === "node" && selected.node.ui && (selected.node.ui.kind === "image" || selected.node.ui.kind === "sprite" || selected.node.ui.kind === "animation2d")) {
+            current.updateUI(selected.node.id, { textureId: payload.id });
+          } else {
+            const id = current.addUI("image");
+            current.updateUI(id, { textureId: payload.id });
+          }
+        } else if (payload.kind === "audio") {
+          const id = current.addAudioNode();
+          current.updateAudioComponent(id, { assetId: payload.id, autoplay: false });
+        } else if (payload.kind === "materials") {
+          const selected = current.getSelection();
+          if (selected?.kind === "node") current.setNodeMaterial(selected.node.id, payload.id);
+        }
+        refresh();
+        return;
+      } catch { /* fall through to files */ }
+    }
+    const files = Array.from(event.dataTransfer.files ?? []);
+    if (files.length === 0) return;
+    const modelFiles = files.filter((file) => /\.(glb|gltf|fbx|obj|dae|stl)$/i.test(file.name));
+    if (modelFiles.length > 0) {
+      setModelFiles(modelFiles);
+      return;
+    }
+    const image = files.find((file) => file.type.startsWith("image/"));
+    if (image) { await current.importTexture(image); refresh(); return; }
+    const audio = files.find((file) => file.type.startsWith("audio/"));
+    if (audio) { await current.importAudio(audio); refresh(); return; }
+    const json = files.find((file) => file.name.endsWith(".json"));
+    if (json) { await current.importProject(json); refresh(); return; }
+    const script = files.find((file) => /\.(js|ts|txt)$/i.test(file.name));
+    if (script) { current.createScript(script.name, await script.text()); refresh(); }
   };
 
   const saveProject = () => {
@@ -555,6 +671,7 @@ export function StudioView({ project, onExit, onNewProject }: StudioViewProps) {
         { label: "Abrir pasta de recursos", action: () => openDock("arquivos") },
         { label: "Abrir materiais", action: () => openDock("materiais") },
         { label: "Abrir animações", action: () => openDock("animacao") },
+        { label: "Abrir recursos 2D", action: () => openDock("2d") },
         "sep",
         { label: "Exportar projeto JSON", action: () => engine()?.exportProject() },
       ],
@@ -577,6 +694,8 @@ export function StudioView({ project, onExit, onNewProject }: StudioViewProps) {
         "sep",
         ...ADD_ITEMS.map((item) => ({ label: `Adicionar ${item.label}`, action: () => addMesh(item.primitive) })),
         { label: "Adicionar Grupo", action: () => addFromPanel("group") },
+        { label: "Adicionar Pasta", action: () => addFromPanel("folder") },
+        { label: "Adicionar Câmera 2D", action: () => engine()?.addCamera2D() },
         { label: "Adicionar Luz Direcional", action: () => addFromPanel("light") },
         { label: "Adicionar Câmera", action: () => addFromPanel("camera") },
         { label: "Adicionar Partículas", action: () => addFromPanel("particles") },
@@ -619,7 +738,7 @@ export function StudioView({ project, onExit, onNewProject }: StudioViewProps) {
       items: [
         { label: "Atalhos do editor", action: () => setDialog("shortcuts") },
         { label: "Documentação da API", action: () => setDialog("docs") },
-        { label: "Sobre o Pixel Studio", action: () => setDialog("about") },
+        { label: "Sobre o Real Engine", action: () => setDialog("about") },
         "sep",
         { label: "Repositório no GitHub", action: () => window.open("https://github.com/hydracpx21/Pixel", "_blank", "noopener,noreferrer") },
         { label: "Reportar problema", action: () => window.open("https://github.com/hydracpx21/Pixel/issues", "_blank", "noopener,noreferrer") },
@@ -695,13 +814,19 @@ export function StudioView({ project, onExit, onNewProject }: StudioViewProps) {
               <HierarchyPanel
                 tree={tree}
                 selectedId={selection?.kind === "node" ? selection.id : null}
+                selectedIds={selectedIds}
                 expanded={expanded}
                 onToggleExpand={(id) => setExpanded((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next; })}
-                onSelect={(id) => engine()?.selectNode(id)}
+                onSelect={selectTreeNode}
                 onToggleVisible={(id, visible) => engine()?.setNodeVisible(id, visible)}
                 onClose={() => togglePanel("left")}
                 onAdd={addFromPanel}
                 onImport={() => { setPanels((current) => ({ ...current, dock: true })); setDockTab("arquivos"); }}
+                onGroup={groupSelection}
+                onAddFolder={() => { engine()?.addFolder(); refresh(); }}
+                onRename={renameNodeById}
+                onDelete={deleteNodeById}
+                onMoveNodes={moveNodes}
                 workspace={workspace}
               />
             ) : null}
@@ -750,8 +875,17 @@ export function StudioView({ project, onExit, onNewProject }: StudioViewProps) {
                       ))}
                     </>
                   ) : null}
+                  {workspace === "2d" ? (
+                    <>
+                      <div className="menu-dropdown__sep" />
+                      {UI_RESOURCES.map((resource) => (
+                        <button key={resource.kind} type="button" className="menu-dropdown__item" onClick={() => { engine()?.addUI(resource.kind); setMoreMenu(false); refresh(); }}><span>{resource.label}</span><small>2D</small></button>
+                      ))}
+                    </>
+                  ) : null}
                   <div className="menu-dropdown__sep" />
                   <button type="button" className="menu-dropdown__item" onClick={() => { addFromPanel("group"); setMoreMenu(false); }}><span>Grupo</span></button>
+                  <button type="button" className="menu-dropdown__item" onClick={() => { addFromPanel("folder"); setMoreMenu(false); }}><span>Pasta</span></button>
                   <button type="button" className="menu-dropdown__item" onClick={() => { engine()?.addLight("directional"); setMoreMenu(false); }}><span>Luz</span></button>
                   <button type="button" className="menu-dropdown__item" onClick={() => { engine()?.addCamera(); setMoreMenu(false); }}><span>Câmera</span></button>
                 </div>
@@ -766,7 +900,7 @@ export function StudioView({ project, onExit, onNewProject }: StudioViewProps) {
             </div>
           </div>
 
-          <section className="viewport">
+          <section className={`viewport${dropActive ? " is-drop-active" : ""}`} onDragOver={(event) => { event.preventDefault(); setDropActive(true); }} onDragLeave={() => setDropActive(false)} onDrop={handleViewportDrop}>
             <div className="viewport__canvas-wrap">
               <div className="viewport__overlay-tools">
                 <select className="viewport__chip" value={engine()?.getActiveCameraId() ?? ""} onChange={(event) => { engine()?.setActiveCamera(event.target.value || null); refresh(); }} aria-label="Câmera ativa">
@@ -776,6 +910,18 @@ export function StudioView({ project, onExit, onNewProject }: StudioViewProps) {
                 <button type="button" className={`viewport__chip${sceneSettings?.cameraPreview ? " is-active" : ""}`} onClick={toggleCameraPreview}>{sceneSettings?.cameraPreview ? "Câmera do jogo" : "Perspectiva"}</button>
               </div>
               <canvas ref={canvasRef} className="viewport__canvas" />
+              {workspace === "2d" ? (
+                <UIOverlayLayer
+                  nodes={uiNodes}
+                  selectedId={selection?.kind === "node" ? selection.id : null}
+                  textures={engine()?.getAssets().textures ?? []}
+                  playing={playing}
+                  onSelect={(id) => selectTreeNode(id, false)}
+                  onChangeUI={changeUI}
+                  onMoveNode={(id, position) => { engine()?.updateTransform(id, { position }); refresh(); }}
+                  onUiEvent={(id, event) => { engine()?.triggerUiEvent(id, event); notify(`Evento UI: ${event}`); }}
+                />
+              ) : null}
               <div className="viewport__hint">
                 <span className="viewport__hint-desktop">
                   {workspace === "2d" ? "Arraste para mover · Scroll para zoom · Clique para selecionar" : "Arraste para orbitar · Scroll para zoom · Clique para selecionar"}
@@ -860,7 +1006,7 @@ export function StudioView({ project, onExit, onNewProject }: StudioViewProps) {
         <div className="studio-dialog-scrim" onClick={() => setDialog(null)}>
           <div className={`studio-dialog${dialog === "settings" || dialog === "scenes" ? " studio-dialog--wide" : ""}`} onClick={(event) => event.stopPropagation()}>
             <header>
-              <h2>{dialog === "shortcuts" ? "Atalhos do Studio" : dialog === "about" ? "Sobre o Pixel Studio" : dialog === "scenes" ? "Gerenciar Cenas" : dialog === "docs" ? "Documentação da API" : "Configurações do Projeto"}</h2>
+              <h2>{dialog === "shortcuts" ? "Atalhos do Studio" : dialog === "about" ? "Sobre o Real Engine" : dialog === "scenes" ? "Gerenciar Cenas" : dialog === "docs" ? "Documentação da API" : "Configurações do Projeto"}</h2>
               <button type="button" className="panel-close" onClick={() => setDialog(null)} aria-label="Fechar"><IconClose size={15} /></button>
             </header>
             {dialog === "shortcuts" ? (
@@ -870,6 +1016,8 @@ export function StudioView({ project, onExit, onNewProject }: StudioViewProps) {
                   ["Ctrl + Z", "Desfazer"],
                   ["Ctrl + Shift + Z", "Refazer"],
                   ["Ctrl + D", "Duplicar seleção"],
+                  ["Ctrl + G", "Agrupar seleção"],
+                  ["Ctrl + Shift + G", "Criar pasta com a seleção"],
                   ["Delete", "Excluir seleção"],
                   ["Espaço", "Executar ou pausar"],
                   ["F", "Focar seleção"],
@@ -879,7 +1027,7 @@ export function StudioView({ project, onExit, onNewProject }: StudioViewProps) {
               </div>
             ) : dialog === "about" ? (
               <div className="about-studio">
-                <h3>Pixel Studio</h3>
+                <h3>Real Engine</h3>
                 <p>Engine 2D e 3D com cenas reais, grafo de nós, PBR/Toon/Unlit/Shader, texturas, luzes e sombras, física cannon-es/planck, animação por keyframes, câmeras, scripts e biblioteca única de recursos.</p>
                 <div className="about-studio__meta"><span>Versão 1.0.0</span><span>{rendererName}</span><span>Three.js r187</span></div>
               </div>

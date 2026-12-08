@@ -1,6 +1,8 @@
 import type { AnimTrack, Keyframe, TrackProperty } from "./types";
 
 const ease = (t: number): number => t * t * (3 - 2 * t);
+const easeIn = (t: number): number => t * t;
+const easeOut = (t: number): number => 1 - (1 - t) * (1 - t);
 
 export function sampleTrack(track: AnimTrack, time: number): Keyframe["value"] | null {
   const keys = [...track.keys].sort((a, b) => a.time - b.time);
@@ -15,6 +17,9 @@ export function sampleTrack(track: AnimTrack, time: number): Keyframe["value"] |
     const span = Math.max(0.0001, b.time - a.time);
     let t = (time - a.time) / span;
     if (b.easing === "ease") t = ease(t);
+    else if (b.easing === "easeIn") t = easeIn(t);
+    else if (b.easing === "easeOut") t = easeOut(t);
+    else if (b.easing === "easeInOut") t = t < 0.5 ? easeIn(t * 2) / 2 : 1 - easeOut((1 - t) * 2) / 2;
     if (Array.isArray(a.value) && Array.isArray(b.value)) {
       return a.value.map((value, index) => value + ((b.value as number[])[index] - value) * t);
     }
