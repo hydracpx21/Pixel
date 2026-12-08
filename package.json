@@ -1,0 +1,34 @@
+{
+  "name": "pixel",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "npm run build:pc && npm run build:mobile",
+    "preview": "vite preview --mode pc",
+    "typecheck": "tsc --noEmit",
+    "dev:pc": "vite --mode pc",
+    "dev:mobile": "vite --mode mobile",
+    "build:pc": "tsc -b && vite build --mode pc",
+    "build:mobile": "tsc -b && vite build --mode mobile",
+    "preview:pc": "vite preview --mode pc",
+    "preview:mobile": "vite preview --mode mobile"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^5.2.8",
+    "@types/three": "^0.187.0",
+    "cannon-es": "^0.20.0",
+    "planck": "^1.5.1",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^5.1.0",
+    "typescript": "^5.9.3",
+    "vite": "^7.2.0"
+  }
+}
