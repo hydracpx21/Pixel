@@ -998,6 +998,7 @@ export class GameEngine {
         holder.name = root.name || "Model";
         if (autoScale !== 1) holder.scale.setScalar(autoScale);
         holder.add(root);
+        this.markModelParts(root);
         root.traverse((child) => {
           child.userData.nodeId = nodeId;
           if (child instanceof THREE.Mesh) {
@@ -1013,6 +1014,13 @@ export class GameEngine {
         });
         target.clear();
         target.add(holder);
+        const baseMaterial = record.data.mesh?.materialId ? record.material : null;
+        if (baseMaterial) {
+          root.traverse((child) => {
+            if (child instanceof THREE.Mesh) child.material = baseMaterial;
+          });
+        }
+        this.applyModelPartTextures(root, record.data.mesh?.partTextures);
 
         record.modelMixer?.stopAllAction();
         record.modelMixer?.uncacheRoot(root);
@@ -2205,7 +2213,8 @@ export class GameEngine {
       const material = this.buildMaterial(data.mesh.materialId);
       if (data.mesh.primitive === "model") {
         const group = new THREE.Group();
-        if (data.mesh.modelAssetId) this.loadRuntimeModel(group, data.mesh.modelAssetId);
+        const baseMaterial = data.mesh.materialId ? material : null;
+        if (data.mesh.modelAssetId) this.loadRuntimeModel(group, data.mesh.modelAssetId, baseMaterial, data.mesh.partTextures);
         return group;
       }
       const geometry = this.geometryFor(data.mesh.primitive);
@@ -2255,13 +2264,19 @@ export class GameEngine {
     return light;
   }
 
-  private loadRuntimeModel(target: THREE.Group, assetId: string): void {
+  private loadRuntimeModel(
+    target: THREE.Group,
+    assetId: string,
+    baseMaterial: THREE.Material | null = null,
+    partTextures?: Record<string, string>,
+  ): void {
     const asset = this.project.assets.models.find((item) => item.id === assetId);
     if (!asset) return;
     new GLTFLoader().load(
       asset.dataUrl,
       (gltf) => {
         const autoScale = modelAutoScale(asset.dimensions, { format: asset.format });
+        this.markModelParts(gltf.scene);
         gltf.scene.traverse((child) => {
           if (child instanceof THREE.Mesh) {
             child.castShadow = true;
@@ -2272,6 +2287,12 @@ export class GameEngine {
             });
           }
         });
+        if (baseMaterial) {
+          gltf.scene.traverse((child) => {
+            if (child instanceof THREE.Mesh) child.material = baseMaterial;
+          });
+        }
+        this.applyModelPartTextures(gltf.scene, partTextures);
         const holder = new THREE.Group();
         if (autoScale !== 1) holder.scale.setScalar(autoScale);
         holder.add(gltf.scene);
@@ -3508,6 +3529,7 @@ export class GameEngine {
     const previous = { ...data.mesh };
     data.mesh = { ...data.mesh, ...patch };
     if (data.mesh.primitive !== previous.primitive || data.mesh.modelAssetId !== previous.modelAssetId) {
+      data.mesh.partTextures = undefined;
       this.rebuildNodeObject(id);
     } else if (data.mesh.modelClip !== previous.modelClip && data.mesh.primitive === "model") {
       this.setModelClip(id, data.mesh.modelClip ?? null);
@@ -3654,7 +3676,7 @@ export class GameEngine {
     else if (data?.sprite) this.updateSprite(id, { materialId });
   }
 
-  pickNodeAt(clientX: number, clientY: number): string | null {
+  private pickAt(clientX: number, clientY: number): { nodeId: string; object: THREE.Object3D } | null {
     const rect = this.canvas.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return null;
     const pointer = new THREE.Vector2(
@@ -3676,14 +3698,31 @@ export class GameEngine {
       let object: THREE.Object3D | null = hit.object;
       while (object) {
         const id = owners.get(object);
-        if (id) return id;
+        if (id) return { nodeId: id, object: hit.object };
         object = object.parent;
       }
     }
     return null;
   }
 
-  applyTextureToNode(nodeId: string, textureId: string): boolean {
+  pickNodeAt(clientX: number, clientY: number): string | null {
+    return this.pickAt(clientX, clientY)?.nodeId ?? null;
+  }
+
+  pickPartAt(clientX: number, clientY: number): { nodeId: string; partKey: string | null } | null {
+    const hit = this.pickAt(clientX, clientY);
+    if (!hit) return null;
+    let object: THREE.Object3D | null = hit.object;
+    while (object) {
+      if (object instanceof THREE.Mesh && typeof object.userData.partKey === "string") {
+        return { nodeId: hit.nodeId, partKey: object.userData.partKey };
+      }
+      object = object.parent;
+    }
+    return { nodeId: hit.nodeId, partKey: null };
+  }
+
+  applyTextureToNode(nodeId: string, textureId: string, partKey: string | null = null): boolean {
     const texture = this.project.assets.textures.find((item) => item.id === textureId);
     if (!texture) return false;
     const nodes = this.activeScene.nodes;
@@ -3703,6 +3742,22 @@ export class GameEngine {
     if (!target?.mesh && !target?.sprite) return false;
     const component = target.mesh ?? target.sprite;
     if (!component) return false;
+    if (partKey && target.mesh?.primitive === "model") {
+      let mesh: THREE.Mesh | null = null;
+      this.records.get(target.id)?.object.traverse((child) => {
+        if (!mesh && child instanceof THREE.Mesh && child.userData.partKey === partKey) mesh = child;
+      });
+      if (!mesh) return false;
+      this.pushHistory();
+      target.mesh.partTextures = { ...(target.mesh.partTextures ?? {}), [partKey]: textureId };
+      this.applyTextureToMesh(mesh, textureId);
+      this.selectNode(target.id);
+      this.emitAssets();
+      this.log(`Textura aplicada em ${target.name} (parte ${partKey})`, "info");
+      this.queueSave();
+      return true;
+    }
+    if (target.mesh) target.mesh.partTextures = undefined;
     const current = component.materialId
       ? this.project.assets.materials.find((material) => material.id === component.materialId) ?? null
       : null;
@@ -3787,6 +3842,51 @@ export class GameEngine {
     return found;
   }
 
+  private markModelParts(root: THREE.Object3D): void {
+    if (root instanceof THREE.Mesh) root.userData.partKey = "part/0";
+    const walk = (object: THREE.Object3D, path: string) => {
+      object.children.forEach((child, index) => {
+        const childPath = `${path}/${index}`;
+        if (child instanceof THREE.Mesh) child.userData.partKey = childPath;
+        walk(child, childPath);
+      });
+    };
+    walk(root, "part");
+  }
+
+  private disposePartMaterial(mesh: THREE.Mesh): void {
+    const previous = mesh.userData.partMaterial as THREE.Material | THREE.Material[] | undefined;
+    if (!previous) return;
+    if (Array.isArray(previous)) previous.forEach((material) => material.dispose());
+    else previous.dispose();
+    delete mesh.userData.partMaterial;
+  }
+
+  private applyTextureToMesh(mesh: THREE.Mesh, textureId: string): void {
+    const texture = this.getTexture(textureId, "srgb");
+    if (!texture) return;
+    const clone = (source: THREE.Material) => {
+      const material = source.clone();
+      if ("map" in material) (material as THREE.MeshStandardMaterial).map = texture;
+      material.needsUpdate = true;
+      return material;
+    };
+    this.disposePartMaterial(mesh);
+    const next = Array.isArray(mesh.material) ? mesh.material.map(clone) : clone(mesh.material);
+    mesh.userData.partMaterial = next;
+    mesh.material = next;
+  }
+
+  private applyModelPartTextures(root: THREE.Object3D, overrides?: Record<string, string>): void {
+    if (!overrides) return;
+    root.traverse((child) => {
+      if (!(child instanceof THREE.Mesh)) return;
+      const partKey = typeof child.userData.partKey === "string" ? child.userData.partKey : "";
+      const textureId = overrides[partKey];
+      if (textureId) this.applyTextureToMesh(child, textureId);
+    });
+  }
+
   private refreshNodeMaterial(id: string): void {
     const record = this.records.get(id);
     if (!record) return;
@@ -3807,8 +3907,17 @@ export class GameEngine {
       }
     }
     if (data.mesh?.primitive === "model") {
+      const overrides = data.mesh.partTextures ?? {};
       record.object.traverse((child) => {
-        if (child instanceof THREE.Mesh) child.material = material;
+        if (!(child instanceof THREE.Mesh)) return;
+        const partKey = typeof child.userData.partKey === "string" ? child.userData.partKey : "";
+        const textureId = overrides[partKey];
+        if (textureId) {
+          this.applyTextureToMesh(child, textureId);
+        } else {
+          this.disposePartMaterial(child);
+          child.material = material;
+        }
       });
     }
   }

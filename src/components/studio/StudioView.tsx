@@ -612,7 +612,9 @@ export function StudioView({ project, onExit, onNewProject, onThumbnail }: Studi
     if (!current) return;
     const selected = current.getSelection();
     const selectedNodeId = selected?.kind === "node" ? selected.node.id : null;
-    const targetNodeId = current.pickNodeAt(event.clientX, event.clientY) ?? selectedNodeId;
+    const hit = current.pickPartAt(event.clientX, event.clientY);
+    const targetNodeId = hit?.nodeId ?? selectedNodeId;
+    const partKey = hit?.partKey ?? null;
     const applyTexture = (textureId: string) => {
       if (!targetNodeId) return false;
       const target = current.getSceneNodes().find((node) => node.id === targetNodeId);
@@ -621,7 +623,7 @@ export function StudioView({ project, onExit, onNewProject, onThumbnail }: Studi
         current.selectNode(targetNodeId);
         return true;
       }
-      return current.applyTextureToNode(targetNodeId, textureId);
+      return current.applyTextureToNode(targetNodeId, textureId, partKey);
     };
     const assetPayload = event.dataTransfer.getData("application/x-pixel-asset");
     if (assetPayload) {
@@ -629,7 +631,7 @@ export function StudioView({ project, onExit, onNewProject, onThumbnail }: Studi
         const payload = JSON.parse(assetPayload) as { kind: string; id: string };
         if (payload.kind === "models") current.addModelNode(payload.id);
         else if (payload.kind === "textures") {
-          if (applyTexture(payload.id)) notify("Textura aplicada");
+          if (applyTexture(payload.id)) notify(partKey ? "Textura aplicada à parte" : "Textura aplicada");
           else if (current.getWorkspace() === "3d") {
             notify("Arraste a textura sobre um modelo 3D para aplicá-la");
             return;
@@ -658,7 +660,7 @@ export function StudioView({ project, onExit, onNewProject, onThumbnail }: Studi
     if (image) {
       const textureId = await current.importTexture(image);
       if (textureId) {
-        if (applyTexture(textureId)) notify("Textura aplicada");
+        if (applyTexture(textureId)) notify(partKey ? "Textura aplicada à parte" : "Textura aplicada");
         else if (current.getWorkspace() === "3d") notify("Textura importada. Arraste sobre um modelo 3D para aplicá-la");
       }
       refresh();

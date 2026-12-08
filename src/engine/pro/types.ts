@@ -102,6 +102,7 @@ export interface MeshComponent {
   materialId: string | null;
   modelAssetId: string | null;
   modelClip?: string | null;
+  partTextures?: Record<string, string>;
   castShadow: boolean;
   receiveShadow: boolean;
 }
