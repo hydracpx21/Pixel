@@ -3,13 +3,12 @@ import {
   IconCube,
   IconFolder,
   IconGear,
-  IconGrid,
   IconHomeFilled,
   IconInfo,
   IconLogout,
 } from "./icons";
 
-export type ViewId = "inicio" | "projetos" | "biblioteca" | "modelos" | "config" | "sobre";
+export type ViewId = "inicio" | "projetos" | "biblioteca" | "config" | "sobre";
 
 interface NavItem {
   id: ViewId;
@@ -21,7 +20,6 @@ const NAV_ITEMS: NavItem[] = [
   { id: "inicio", label: "Início", icon: <IconHomeFilled size={21} /> },
   { id: "projetos", label: "Meus Projetos", icon: <IconFolder size={21} /> },
   { id: "biblioteca", label: "Biblioteca", icon: <IconCube size={21} /> },
-  { id: "modelos", label: "Modelos", icon: <IconGrid size={21} /> },
   { id: "config", label: "Configurações", icon: <IconGear size={21} /> },
   { id: "sobre", label: "Sobre", icon: <IconInfo size={21} /> },
 ];

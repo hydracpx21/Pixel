@@ -140,22 +140,6 @@ export function IconChevronRight(props: IconProps) {
   );
 }
 
-export function IconMinimize(props: IconProps) {
-  return (
-    <svg {...base(props)}>
-      <path d="M5 12h14" />
-    </svg>
-  );
-}
-
-export function IconMaximize(props: IconProps) {
-  return (
-    <svg {...base(props)}>
-      <rect x="5.4" y="5.4" width="13.2" height="13.2" rx="1" />
-    </svg>
-  );
-}
-
 export function IconClose(props: IconProps) {
   return (
     <svg {...base(props)}>

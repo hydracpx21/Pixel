@@ -10,10 +10,10 @@ import { CreateProjectView } from "./components/CreateProjectView";
 const StudioView = lazy(() =>
   import("./components/studio/StudioView").then((module) => ({ default: module.StudioView })),
 );
-import { AboutView, LibraryView, ProjectsView, SettingsView, TemplatesView } from "./components/Views";
+import { AboutView, LibraryView, ProjectsView, SettingsView } from "./components/Views";
 import { PixelMark } from "./components/icons";
 import {
-  SEED_PROJECTS,
+  SAMPLE_PROJECT_IDS,
   TEMPLATES,
   type Project,
   type ProjectKind,
@@ -38,12 +38,17 @@ const DEFAULT_SETTINGS: Record<string, boolean> = {
 function loadProjects(): Project[] {
   try {
     const raw = localStorage.getItem(PROJECTS_KEY);
-    if (!raw) return SEED_PROJECTS;
+    if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return SEED_PROJECTS;
-    return parsed.filter((item): item is Project => typeof item?.name === "string" && typeof item?.id === "string");
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is Project =>
+        typeof item?.name === "string" &&
+        typeof item?.id === "string" &&
+        !SAMPLE_PROJECT_IDS.has(item.id),
+    );
   } catch {
-    return SEED_PROJECTS;
+    return [];
   }
 }
 
@@ -80,8 +85,6 @@ export default function App() {
   const [query, setQuery] = useState("");
   const [modal, setModal] = useState<ModalState>(null);
   const [toast, setToast] = useState<{ id: number; message: string } | null>(null);
-  const [maximized, setMaximized] = useState(true);
-  const [minimized, setMinimized] = useState(false);
   const [studioProject, setStudioProject] = useState<Project | null>(null);
   const [exited, setExited] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -141,13 +144,11 @@ export default function App() {
     kind,
     template,
     location,
-    openAfter,
   }: {
     name: string;
     kind: ProjectKind;
     template: string;
     location: string;
-    openAfter: boolean;
   }) => {
     const option = TEMPLATES.find((item) => item.id === template);
     const project: Project = {
@@ -161,12 +162,8 @@ export default function App() {
     };
     setProjects((current) => [project, ...current]);
     setModal(null);
-    if (openAfter) {
-      setStudioProject(project);
-      notify(`Projeto “${name}” criado — abrindo...`);
-    } else {
-      notify(`Projeto “${name}” criado`);
-    }
+    setStudioProject(project);
+    notify(`Projeto “${name}” criado — abrindo...`);
   };
 
   const duplicateProject = (project: Project) => {
@@ -223,9 +220,9 @@ export default function App() {
   };
 
   const resetDemo = () => {
-    setProjects(SEED_PROJECTS);
+    setProjects([]);
     setSettings(DEFAULT_SETTINGS);
-    notify("Demonstração restaurada");
+    notify("Dados locais limpos");
   };
 
   useEffect(() => {
@@ -293,8 +290,6 @@ export default function App() {
         );
       case "biblioteca":
         return <LibraryView onImport={() => notify("Importação de assets chega na próxima atualização")} />;
-      case "modelos":
-        return <TemplatesView onUseTemplate={(template) => setModal({ kind: "new", template })} />;
       case "config":
         return <SettingsView settings={settings} onToggle={toggleSetting} onClearData={resetDemo} />;
       case "sobre":
@@ -304,15 +299,14 @@ export default function App() {
 
   return (
     <div className={`desktop${settings.reduceMotion ? " reduce-motion" : ""}`}>
-      <div className={`desktop__backdrop${maximized ? " is-max" : ""}`} aria-hidden="true" />
+      <div className="desktop__backdrop is-max" aria-hidden="true" />
 
       {studioProject && !exited ? (
-        <div style={{ display: minimized ? "none" : undefined }}>
+        <div>
           <Suspense fallback={null}>
             <StudioView
               project={studioProject}
               onExit={() => setStudioProject(null)}
-              onMinimize={() => setMinimized(true)}
             />
           </Suspense>
         </div>
@@ -337,23 +331,8 @@ export default function App() {
             Reabrir Pixel
           </button>
         </div>
-      ) : minimized ? (
-        <div className="dock-area">
-          <div className="dock">
-            <button
-              type="button"
-              className="dock__item"
-              onClick={() => setMinimized(false)}
-              aria-label="Restaurar Pixel"
-            >
-              <PixelMark size={26} />
-              <span>Pixel</span>
-            </button>
-          </div>
-          <p className="dock-area__hint">Project Manager minimizado — clique para restaurar</p>
-        </div>
       ) : (
-        <div className={`window${maximized ? " window--max" : " window--floating"}`}>
+        <div className="window window--max">
           <TitleBar
             query={query}
             onQueryChange={setQuery}
@@ -363,10 +342,7 @@ export default function App() {
             onForward={goForward}
             onHome={() => navigate("inicio")}
             onSettings={() => navigate("config")}
-            onMinimize={() => setMinimized(true)}
-            onMaximize={() => setMaximized((value) => !value)}
             onClose={() => setExited(true)}
-            maximized={maximized}
           />
 
           <div className="workspace">
@@ -391,11 +367,9 @@ export default function App() {
       />
 
       {modal?.kind === "new" && !exited ? (
-        <div style={{ display: minimized ? "none" : undefined }}>
+        <div>
           <CreateProjectView
-            initialTemplate={modal.template}
             onCancel={() => setModal(null)}
-            onMinimize={() => setMinimized(true)}
             onCreate={createProject}
           />
         </div>

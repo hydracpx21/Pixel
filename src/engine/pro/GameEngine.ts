@@ -1749,7 +1749,6 @@ export class GameEngine {
   private defaultParent(): string {
     const selected = this.activeScene.nodes.find((node) => node.id === this.selectedNodeId);
     if (selected && (selected.type === "group" || selected.type === "root")) return selected.id;
-    if (selected?.parentId) return selected.parentId;
     return this.rootId();
   }
 

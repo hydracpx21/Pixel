@@ -4,8 +4,6 @@ import {
   IconClose,
   IconGear,
   IconHome,
-  IconMaximize,
-  IconMinimize,
   IconSearch,
   PixelMark,
 } from "./icons";
@@ -19,10 +17,7 @@ interface TitleBarProps {
   onForward: () => void;
   onHome: () => void;
   onSettings: () => void;
-  onMinimize: () => void;
-  onMaximize: () => void;
   onClose: () => void;
-  maximized: boolean;
 }
 
 export function TitleBar({
@@ -34,10 +29,7 @@ export function TitleBar({
   onForward,
   onHome,
   onSettings,
-  onMinimize,
-  onMaximize,
   onClose,
-  maximized,
 }: TitleBarProps) {
   return (
     <header className="titlebar">
@@ -105,18 +97,6 @@ export function TitleBar({
           <IconGear size={21} />
         </button>
         <span className="titlebar__divider" />
-        <button type="button" className="icon-btn window-btn" onClick={onMinimize} aria-label="Minimizar" title="Minimizar">
-          <IconMinimize size={18} />
-        </button>
-        <button
-          type="button"
-          className="icon-btn window-btn"
-          onClick={onMaximize}
-          aria-label={maximized ? "Restaurar" : "Maximizar"}
-          title={maximized ? "Restaurar" : "Maximizar"}
-        >
-          <IconMaximize size={17} />
-        </button>
         <button
           type="button"
           className="icon-btn window-btn window-btn--close"

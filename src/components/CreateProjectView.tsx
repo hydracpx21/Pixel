@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { Preview2D, PreviewLandscape, TEMPLATE_THUMBS } from "../art/CreateArt";
-import { TEMPLATES, type ProjectKind } from "../data/projects";
+import { Preview2D, PreviewLandscape } from "../art/CreateArt";
+import type { ProjectKind } from "../data/projects";
 import {
   IconArrowLeft,
   IconCheck,
@@ -11,7 +11,6 @@ import {
   IconFolder,
   IconFolderOpen,
   IconImage,
-  IconMinimize,
   IconMonitor,
   IconPlus,
   PixelMark,
@@ -20,43 +19,25 @@ import {
 const RENDERERS = ["Vulkan (Recomendado)", "OpenGL", "WebGPU"];
 const LANGUAGES = ["GDScript (Padrão)", "TypeScript", "C#"];
 
-const FEATURES: Record<string, string[]> = {
-  empty: ["Cena 3D padrão", "Câmera configurada", "Ambiente básico"],
-  scene3d: ["Cubo de exemplo", "Câmera configurada", "Iluminação pronta"],
-  scene2d: ["Cena 2D padrão", "Câmera 2D configurada", "Ambiente básico"],
-  game3d: ["Cenário com torii", "Câmera configurada", "Iluminação pronta"],
-};
-
-const DESCRIPTIONS: Record<string, string> = {
-  empty: "Um projeto vazio com uma cena 3D básica para você começar a desenvolver suas ideias.",
-  scene3d: "Uma cena 3D com cubo, chão e iluminação pronta para você experimentar.",
-  scene2d: "Uma cena 2D com colinas, árvores e câmera configurada para começar rápido.",
-  game3d: "Um cenário 3D com torii e cerejeiras para dar o primeiro passo no seu jogo.",
-};
+const FEATURES = ["Cena limpa, sem conteúdo de exemplo", "Câmera configurada", "Iluminação básica"];
+const DESCRIPTION = "Um projeto limpo para começar do zero. O editor abre automaticamente após a criação.";
 
 interface CreateProjectViewProps {
-  initialTemplate?: string;
   onCancel: () => void;
-  onMinimize: () => void;
   onCreate: (payload: {
     name: string;
     kind: ProjectKind;
     template: string;
     location: string;
-    openAfter: boolean;
   }) => void;
 }
 
-export function CreateProjectView({ initialTemplate, onCancel, onMinimize, onCreate }: CreateProjectViewProps) {
+export function CreateProjectView({ onCancel, onCreate }: CreateProjectViewProps) {
   const [name, setName] = useState("");
   const [location, setLocation] = useState("D:\\Projetos");
-  const [kind, setKind] = useState<ProjectKind>(
-    TEMPLATES.find((item) => item.id === initialTemplate)?.kind ?? "3D",
-  );
-  const [template, setTemplate] = useState(initialTemplate ?? "empty");
+  const [kind, setKind] = useState<ProjectKind>("3D");
   const [renderer, setRenderer] = useState(RENDERERS[0]);
   const [language, setLanguage] = useState(LANGUAGES[0]);
-  const [openAfter, setOpenAfter] = useState(true);
   const [error, setError] = useState(false);
   const nameRef = useRef<HTMLInputElement>(null);
 
@@ -72,11 +53,7 @@ export function CreateProjectView({ initialTemplate, onCancel, onMinimize, onCre
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [onCancel]);
 
-  const chooseKind = (next: ProjectKind) => {
-    setKind(next);
-    if (next === "2D" && template !== "scene2d") setTemplate("scene2d");
-    if (next === "3D" && template === "scene2d") setTemplate("empty");
-  };
+  const chooseKind = (next: ProjectKind) => setKind(next);
 
   const submit = () => {
     const trimmed = name.trim();
@@ -85,11 +62,8 @@ export function CreateProjectView({ initialTemplate, onCancel, onMinimize, onCre
       nameRef.current?.focus();
       return;
     }
-    onCreate({ name: trimmed, kind, template, location: location.trim() || "D:\\Projetos", openAfter });
+    onCreate({ name: trimmed, kind, template: "empty", location: location.trim() || "D:\\Projetos" });
   };
-
-  const features = FEATURES[template] ?? FEATURES.empty;
-  const description = DESCRIPTIONS[template] ?? DESCRIPTIONS.empty;
 
   return (
     <div className="create" role="dialog" aria-modal="true" aria-label="Criar Novo Projeto">
@@ -99,9 +73,6 @@ export function CreateProjectView({ initialTemplate, onCancel, onMinimize, onCre
         </div>
         <h1 className="create__title">Criar Novo Projeto</h1>
         <div className="create__controls">
-          <button type="button" className="icon-btn window-btn" onClick={onMinimize} aria-label="Minimizar" title="Minimizar">
-            <IconMinimize size={18} />
-          </button>
           <button type="button" className="icon-btn window-btn" onClick={onCancel} aria-label="Fechar" title="Fechar">
             <IconClose size={19} />
           </button>
@@ -181,30 +152,6 @@ export function CreateProjectView({ initialTemplate, onCancel, onMinimize, onCre
           </div>
 
           <div className="create-field">
-            <span className="create-label">Modelo Inicial</span>
-            <div className="model-grid" role="radiogroup" aria-label="Modelo inicial">
-              {TEMPLATES.map((item) => {
-                const ItemThumb = TEMPLATE_THUMBS[item.thumb];
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={template === item.id}
-                    className={`model-card${template === item.id ? " is-selected" : ""}`}
-                    onClick={() => setTemplate(item.id)}
-                  >
-                    <span className="model-card__thumb">
-                      <ItemThumb className="model-card__art" />
-                    </span>
-                    <span className="model-card__name">{item.name}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="create-field">
             <label className="create-label" htmlFor="project-renderer">
               Renderizador Gráfico
             </label>
@@ -242,13 +189,6 @@ export function CreateProjectView({ initialTemplate, onCancel, onMinimize, onCre
             </div>
           </div>
 
-          <label className="create-checkbox">
-            <input type="checkbox" checked={openAfter} onChange={() => setOpenAfter((value) => !value)} />
-            <span className="create-checkbox__box">
-              <IconCheck size={14} />
-            </span>
-            Abrir o projeto após a criação
-          </label>
         </div>
 
         <aside className="create-preview">
@@ -261,11 +201,11 @@ export function CreateProjectView({ initialTemplate, onCancel, onMinimize, onCre
           </div>
           <div className="create-preview__body">
             <h2>Projeto {kind}</h2>
-            <p>{description}</p>
+            <p>{DESCRIPTION}</p>
             <div className="create-preview__divider" />
             <h3>Recursos incluídos:</h3>
             <ul>
-              {features.map((feature) => (
+              {FEATURES.map((feature) => (
                 <li key={feature}>
                   <IconCheck size={18} />
                   {feature}

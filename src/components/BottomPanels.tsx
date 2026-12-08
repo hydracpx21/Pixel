@@ -29,8 +29,8 @@ export function BottomPanels({ projectCount, onNews, onSettings }: BottomPanelsP
             <span>Projetos</span>
           </div>
           <div className="stats__cell">
-            <strong>12.5 GB</strong>
-            <span>Espaço Usado</span>
+            <strong>Pixel</strong>
+            <span>Engine</span>
           </div>
           <div className="stats__cell">
             <strong>1.0.0</strong>
@@ -55,10 +55,9 @@ export function BottomPanels({ projectCount, onNews, onSettings }: BottomPanelsP
             <NewsThumb className="news__thumb-art" />
           </div>
           <div className="news__text">
-            <h4>Nova versão disponível!</h4>
-            <p>Melhorias de desempenho, novos recursos e correções de bugs.</p>
+            <h4>Comece do zero</h4>
+            <p>Novos projetos abrem direto no editor, com uma cena limpa e pronta para criar.</p>
           </div>
-          <span className="news__date">28/11/2026</span>
         </div>
       </section>
 

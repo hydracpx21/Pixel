@@ -29,8 +29,6 @@ import {
   IconDots,
   IconGrid,
   IconLayers,
-  IconMaximize,
-  IconMinimize,
   IconMove,
   IconPause,
   IconPlay,
@@ -137,10 +135,9 @@ function findNode(nodes: TreeNode[], predicate: (node: TreeNode) => boolean): Tr
 interface StudioViewProps {
   project: Project;
   onExit: () => void;
-  onMinimize: () => void;
 }
 
-export function StudioView({ project, onExit, onMinimize }: StudioViewProps) {
+export function StudioView({ project, onExit }: StudioViewProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<GameEngine | null>(null);
   const importRef = useRef<HTMLInputElement>(null);
@@ -520,28 +517,26 @@ export function StudioView({ project, onExit, onMinimize }: StudioViewProps) {
           ) : null}
         </div>
         <div className="studio-menubar__controls">
-          <button type="button" className="icon-btn window-btn" onClick={onMinimize} aria-label="Minimizar" title="Minimizar"><IconMinimize size={17} /></button>
-          <button type="button" className="icon-btn window-btn" onClick={() => { if (document.fullscreenElement) void document.exitFullscreen(); else void document.documentElement.requestFullscreen?.().catch(() => undefined); }} aria-label="Tela cheia" title="Tela cheia"><IconMaximize size={15} /></button>
           <button type="button" className="icon-btn window-btn" onClick={onExit} aria-label="Fechar projeto" title="Fechar projeto"><IconClose size={18} /></button>
         </div>
       </header>
 
       <div className="studio-toolbar">
         <div className="studio-toolbar__group">
-          <button type="button" className="tool-btn" onClick={() => addMesh("box")} title="Adicionar cubo" aria-label="Adicionar cubo"><IconPlus size={18} /></button>
-          <button type="button" className="tool-btn" onClick={() => { engine()?.undo(); refresh(); }} disabled={!canUndo} title="Desfazer (Ctrl+Z)" aria-label="Desfazer"><IconUndo size={18} /></button>
-          <button type="button" className="tool-btn" onClick={() => { engine()?.redo(); refresh(); }} disabled={!canRedo} title="Refazer (Ctrl+Shift+Z)" aria-label="Refazer"><IconRedo size={18} /></button>
+          <button type="button" className="tool-btn toolbar-add" onClick={() => addMesh("box")} title="Adicionar cubo" aria-label="Adicionar cubo"><IconPlus size={18} /></button>
+          <button type="button" className="tool-btn toolbar-history" onClick={() => { engine()?.undo(); refresh(); }} disabled={!canUndo} title="Desfazer (Ctrl+Z)" aria-label="Desfazer"><IconUndo size={18} /></button>
+          <button type="button" className="tool-btn toolbar-history" onClick={() => { engine()?.redo(); refresh(); }} disabled={!canRedo} title="Refazer (Ctrl+Shift+Z)" aria-label="Refazer"><IconRedo size={18} /></button>
           <span className="toolbar-sep" />
-          <button type="button" className={`tool-btn${tool === "select" ? " is-active" : ""}`} onClick={() => changeTool("select")} title="Selecionar (Q)" aria-label="Selecionar"><IconCursor size={18} /></button>
-          <button type="button" className={`tool-btn${tool === "translate" ? " is-active" : ""}`} onClick={() => changeTool("translate")} title="Mover (W)" aria-label="Mover"><IconMove size={18} /></button>
-          <button type="button" className={`tool-btn${tool === "rotate" ? " is-active" : ""}`} onClick={() => changeTool("rotate")} title="Girar (E)" aria-label="Girar"><IconRotate size={18} /></button>
-          <button type="button" className={`tool-btn${tool === "scale" ? " is-active" : ""}`} onClick={() => changeTool("scale")} title="Escalar (R)" aria-label="Escalar"><IconScale size={18} /></button>
+          <button type="button" className={`tool-btn toolbar-transform${tool === "select" ? " is-active" : ""}`} onClick={() => changeTool("select")} title="Selecionar (Q)" aria-label="Selecionar"><IconCursor size={18} /></button>
+          <button type="button" className={`tool-btn toolbar-transform${tool === "translate" ? " is-active" : ""}`} onClick={() => changeTool("translate")} title="Mover (W)" aria-label="Mover"><IconMove size={18} /></button>
+          <button type="button" className={`tool-btn toolbar-transform${tool === "rotate" ? " is-active" : ""}`} onClick={() => changeTool("rotate")} title="Girar (E)" aria-label="Girar"><IconRotate size={18} /></button>
+          <button type="button" className={`tool-btn toolbar-transform${tool === "scale" ? " is-active" : ""}`} onClick={() => changeTool("scale")} title="Escalar (R)" aria-label="Escalar"><IconScale size={18} /></button>
           <span className="toolbar-sep" />
-          <button type="button" className="tool-btn" onClick={() => addMesh("box")} title="Adicionar cubo" aria-label="Adicionar cubo"><IconCube size={18} /></button>
-          <button type="button" className="tool-btn" onClick={() => addMesh("sphere")} title="Adicionar esfera" aria-label="Adicionar esfera"><IconSphere size={18} /></button>
-          <button type="button" className="tool-btn" onClick={() => engine()?.addLight("directional")} title="Adicionar luz" aria-label="Adicionar luz"><IconSun size={18} /></button>
-          <button type="button" className={`tool-btn${sceneSettings?.gridVisible ? " is-active" : ""}`} onClick={toggleGrid} title="Grade" aria-label="Grade"><IconGrid size={18} /></button>
-          <button type="button" className="tool-btn" onClick={() => engine()?.frameSelected()} title="Focar seleção (F)" aria-label="Focar seleção"><IconRefresh size={18} /></button>
+          <button type="button" className="tool-btn toolbar-extra" onClick={() => addMesh("box")} title="Adicionar cubo" aria-label="Adicionar cubo"><IconCube size={18} /></button>
+          <button type="button" className="tool-btn toolbar-extra" onClick={() => addMesh("sphere")} title="Adicionar esfera" aria-label="Adicionar esfera"><IconSphere size={18} /></button>
+          <button type="button" className="tool-btn toolbar-extra" onClick={() => engine()?.addLight("directional")} title="Adicionar luz" aria-label="Adicionar luz"><IconSun size={18} /></button>
+          <button type="button" className={`tool-btn toolbar-extra${sceneSettings?.gridVisible ? " is-active" : ""}`} onClick={toggleGrid} title="Grade" aria-label="Grade"><IconGrid size={18} /></button>
+          <button type="button" className="tool-btn toolbar-extra" onClick={() => engine()?.frameSelected()} title="Focar seleção (F)" aria-label="Focar seleção"><IconRefresh size={18} /></button>
         </div>
         <div className="studio-toolbar__transport">
           <button type="button" className={`transport-btn transport-btn--play${playing && !paused ? " is-active" : ""}`} onClick={() => engine()?.play()} title="Executar (Espaço)" aria-label="Executar"><IconPlay size={17} /></button>
@@ -558,12 +553,12 @@ export function StudioView({ project, onExit, onMinimize }: StudioViewProps) {
           </div>
         </div>
         <div className="studio-toolbar__group studio-toolbar__group--right">
-          <button type="button" className={`tool-btn${wireframe ? " is-active" : ""}`} onClick={toggleWireframe} title="Wireframe" aria-label="Wireframe"><IconWireframe size={18} /></button>
-          <button type="button" className={`tool-btn${sceneSettings?.cameraPreview ? " is-active" : ""}`} onClick={toggleCameraPreview} title="Prévia da câmera ativa" aria-label="Prévia da câmera ativa"><IconCamera size={18} /></button>
-          <button type="button" className="tool-btn" onClick={saveProject} title="Salvar projeto" aria-label="Salvar projeto"><IconSave size={18} /></button>
-          <button type="button" className={`tool-btn${panels.left ? " is-active" : ""}`} onClick={() => togglePanel("left")} title="Painel Cena" aria-label="Painel Cena"><IconPanelLeft size={18} /></button>
-          <button type="button" className={`tool-btn${panels.right ? " is-active" : ""}`} onClick={() => togglePanel("right")} title="Painel Inspetor" aria-label="Painel Inspetor"><IconPanelRight size={18} /></button>
-          <button type="button" className={`tool-btn${panels.dock ? " is-active" : ""}`} onClick={() => togglePanel("dock")} title="Painel inferior" aria-label="Painel inferior"><IconPanelBottom size={18} /></button>
+          <button type="button" className={`tool-btn toolbar-extra-right${wireframe ? " is-active" : ""}`} onClick={toggleWireframe} title="Wireframe" aria-label="Wireframe"><IconWireframe size={18} /></button>
+          <button type="button" className={`tool-btn toolbar-extra-right${sceneSettings?.cameraPreview ? " is-active" : ""}`} onClick={toggleCameraPreview} title="Prévia da câmera ativa" aria-label="Prévia da câmera ativa"><IconCamera size={18} /></button>
+          <button type="button" className="tool-btn toolbar-extra-right" onClick={saveProject} title="Salvar projeto" aria-label="Salvar projeto"><IconSave size={18} /></button>
+          <button type="button" className={`tool-btn panel-toggle${panels.left ? " is-active" : ""}`} onClick={() => togglePanel("left")} title="Painel Cena" aria-label="Painel Cena"><IconPanelLeft size={18} /></button>
+          <button type="button" className={`tool-btn panel-toggle${panels.right ? " is-active" : ""}`} onClick={() => togglePanel("right")} title="Painel Inspetor" aria-label="Painel Inspetor"><IconPanelRight size={18} /></button>
+          <button type="button" className={`tool-btn panel-toggle${panels.dock ? " is-active" : ""}`} onClick={() => togglePanel("dock")} title="Painel inferior" aria-label="Painel inferior"><IconPanelBottom size={18} /></button>
         </div>
       </div>
 
