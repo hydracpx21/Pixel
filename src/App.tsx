@@ -10,7 +10,6 @@ const StudioView = lazy(() =>
   import("./components/studio/StudioView").then((module) => ({ default: module.StudioView })),
 );
 import { AboutView, LibraryView, ProjectsView, SettingsView } from "./components/Views";
-import { PixelMark } from "./components/icons";
 import {
   SAMPLE_PROJECT_IDS,
   TEMPLATES,
@@ -299,9 +298,6 @@ export default function App() {
 
       {exited ? (
         <div className="exit-screen">
-          <span className="exit-screen__mark">
-            <PixelMark size={58} />
-          </span>
           <h1>Até logo!</h1>
           <p>Sua sessão foi encerrada. Seus projetos continuam salvos.</p>
           <button

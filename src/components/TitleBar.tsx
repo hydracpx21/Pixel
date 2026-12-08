@@ -1,5 +1,5 @@
 import { TouchModeButton } from "./TouchModeButton";
-import { IconClose, IconGear, IconSearch, PixelMark } from "./icons";
+import { IconClose, IconGear, IconSearch } from "./icons";
 
 interface TitleBarProps {
   query: string;
@@ -16,10 +16,6 @@ export function TitleBar({
 }: TitleBarProps) {
   return (
     <header className="titlebar">
-      <div className="titlebar__brand">
-        <PixelMark size={38} />
-      </div>
-
       <label className="searchbar">
         <IconSearch size={19} />
         <input

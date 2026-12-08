@@ -21,7 +21,6 @@ import { HierarchyPanel, InspectorPanel } from "./StudioPanels";
 import { StudioDock, type DockTab } from "./StudioDock";
 import { ModelImportDialog } from "./ModelImportDialog";
 import type { TransformPatch } from "./TransformFields";
-import { PixelMark } from "../icons";
 import { TouchModeButton } from "../TouchModeButton";
 import {
   IconBolt,
@@ -650,7 +649,6 @@ export function StudioView({ project, onExit, onNewProject }: StudioViewProps) {
         }}
       />
       <header className="studio-menubar">
-        <div className="studio-menubar__brand"><PixelMark size={28} /></div>
         <nav className="studio-menubar__menus" aria-label="Menu principal">
           {menus.map((menu) => (
             <div key={menu.id} className="studio-menu">
@@ -881,7 +879,6 @@ export function StudioView({ project, onExit, onNewProject }: StudioViewProps) {
               </div>
             ) : dialog === "about" ? (
               <div className="about-studio">
-                <div className="about-studio__logo"><PixelMark size={46} /></div>
                 <h3>Pixel Studio</h3>
                 <p>Engine 2D e 3D com cenas reais, grafo de nós, PBR/Toon/Unlit/Shader, texturas, luzes e sombras, física cannon-es/planck, animação por keyframes, câmeras, scripts e biblioteca única de recursos.</p>
                 <div className="about-studio__meta"><span>Versão 1.0.0</span><span>{rendererName}</span><span>Three.js r187</span></div>

@@ -10,7 +10,6 @@ import {
   IconImage,
   IconMusic,
   IconPlus,
-  PixelMark,
 } from "./icons";
 
 interface ProjectsViewProps {
@@ -235,9 +234,6 @@ export function AboutView() {
   return (
     <div className="page page--narrow">
       <div className="about-hero">
-        <span className="about-hero__mark">
-          <PixelMark size={54} />
-        </span>
         <div>
           <h1>Pixel Engine</h1>
           <p>Um estúdio de mundos 3D com alma de anime.</p>

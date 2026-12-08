@@ -14,7 +14,6 @@ import {
   IconImage,
   IconMonitor,
   IconPlus,
-  PixelMark,
 } from "./icons";
 
 const RENDERERS = ["Vulkan (Recomendado)", "OpenGL", "WebGPU"];
@@ -69,9 +68,6 @@ export function CreateProjectView({ onCancel, onCreate }: CreateProjectViewProps
   return (
     <div className="create" role="dialog" aria-modal="true" aria-label="Criar Novo Projeto">
       <header className="create__titlebar">
-        <div className="create__brand">
-          <PixelMark size={34} />
-        </div>
         <h1 className="create__title">Criar Novo Projeto</h1>
         <div className="create__controls">
           <TouchModeButton />
