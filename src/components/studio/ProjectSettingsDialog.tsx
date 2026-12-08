@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import type { GameEngine } from "../../engine/pro/GameEngine";
 import type { RenderSettings, SceneSettings, SkySettings, WeatherMode, WeatherSettings } from "../../engine/pro/types";
 import { IconBolt, IconCamera, IconCube, IconGear, IconMonitor, IconSun } from "../icons";
+import { SelectBox } from "./SelectBox";
 
 const SKY_PRESET_LABELS = { anime: "Anime", amanhecer: "Amanhecer", meiodia: "Meio-dia", entardecer: "Entardecer", noite: "Noite", tempestade: "Tempestade" } as const;
 
@@ -220,9 +221,7 @@ export function ProjectSettingsDialog({ engine, scene, render, cover, onRefresh,
                 <div className="settings-field-grid">
                   <label className="settings-field">
                     <span>Mapeamento de tons</span>
-                    <select className="prop-select" value={render.toneMapping} onChange={(event) => setRender({ toneMapping: event.target.value as RenderSettings["toneMapping"] })}>
-                      <option value="none">Nenhum</option><option value="reinhard">Reinhard</option><option value="aces">ACES</option><option value="neutral">Neutro</option>
-                    </select>
+                    <SelectBox className="prop-select" value={render.toneMapping} onChange={(next) => setRender({ toneMapping: next as RenderSettings["toneMapping"] })} options={[{ value: "none", label: "Nenhum" }, { value: "reinhard", label: "Reinhard" }, { value: "aces", label: "ACES" }, { value: "neutral", label: "Neutro" }]} />
                   </label>
                   <label className="settings-field">
                     <span>Exposição</span>
@@ -230,9 +229,7 @@ export function ProjectSettingsDialog({ engine, scene, render, cover, onRefresh,
                   </label>
                   <label className="settings-field">
                     <span>Sombras</span>
-                    <select className="prop-select" value={render.shadowType} onChange={(event) => setRender({ shadowType: event.target.value as RenderSettings["shadowType"] })}>
-                      <option value="basic">Simples</option><option value="pcf">PCF</option><option value="vsm">VSM</option>
-                    </select>
+                    <SelectBox className="prop-select" value={render.shadowType} onChange={(next) => setRender({ shadowType: next as RenderSettings["shadowType"] })} options={[{ value: "basic", label: "Simples" }, { value: "pcf", label: "PCF" }, { value: "vsm", label: "VSM" }]} />
                   </label>
                   <label className="settings-field">
                     <span>Densidade de pixels</span>
@@ -329,10 +326,7 @@ export function ProjectSettingsDialog({ engine, scene, render, cover, onRefresh,
                 <div className="sky-group skybox-group">
                   <h4>Skybox</h4>
                   <div className="prop-row"><span>Ativo</span><SettingToggle checked={scene.skybox.enabled} onChange={() => setScene({ skybox: { ...scene.skybox, enabled: !scene.skybox.enabled } })} label="Ativar skybox" disabled={!scene.skybox.modelAssetId} /></div>
-                  <div className="prop-row"><span>Modelo</span><select className="prop-select" value={scene.skybox.modelAssetId ?? ""} onChange={(event) => { const modelAssetId = event.target.value || null; setScene({ skybox: { ...scene.skybox, modelAssetId, enabled: Boolean(modelAssetId) } }); }}>
-                    <option value="">Nenhum</option>
-                    {(engine.getAssets().models ?? []).map((model) => <option key={model.id} value={model.id}>{model.name}</option>)}
-                  </select></div>
+                  <div className="prop-row"><span>Modelo</span><SelectBox className="prop-select" value={scene.skybox.modelAssetId ?? ""} onChange={(next) => { const modelAssetId = next || null; setScene({ skybox: { ...scene.skybox, modelAssetId, enabled: Boolean(modelAssetId) } }); }} options={[{ value: "", label: "Nenhum" }, ...(engine.getAssets().models ?? []).map((model) => ({ value: model.id, label: model.name }))]} /></div>
                   <button type="button" className="ghost-btn skybox-group__import" onClick={onImportSkybox}>{scene.skybox.modelAssetId ? "Substituir skybox…" : "Importar skybox…"}</button>
                   {scene.skybox.modelAssetId ? <>
                     <div className="prop-row"><span>Rotação</span><div className="sky-inline"><input className="sky-range" type="range" min={0} max={360} step={1} value={scene.skybox.rotation} onChange={(event) => setScene({ skybox: { ...scene.skybox, rotation: Number(event.target.value) } })} /><code>{Math.round(scene.skybox.rotation)}°</code></div></div>
@@ -378,9 +372,7 @@ export function ProjectSettingsDialog({ engine, scene, render, cover, onRefresh,
 
                 <div className="sky-group">
                   <h4>Clima</h4>
-                  <div className="prop-row"><span>Modo</span><select className="prop-select" value={scene.weather.mode} onChange={(event) => setScene({ weather: { ...scene.weather, mode: event.target.value as WeatherMode } })}>
-                    <option value="clear">Limpo</option><option value="cloudy">Nublado</option><option value="rain">Chuva</option><option value="snow">Neve</option><option value="storm">Tempestade</option>
-                  </select></div>
+                  <div className="prop-row"><span>Modo</span><SelectBox className="prop-select" value={scene.weather.mode} onChange={(next) => setScene({ weather: { ...scene.weather, mode: next as WeatherMode } })} options={[{ value: "clear", label: "Limpo" }, { value: "cloudy", label: "Nublado" }, { value: "rain", label: "Chuva" }, { value: "snow", label: "Neve" }, { value: "storm", label: "Tempestade" }]} /></div>
                   <div className="prop-row"><span>Intensidade</span><div className="sky-inline"><input className="sky-range" type="range" min={0} max={1.5} step={0.01} value={scene.weather.intensity} onChange={(event) => setScene({ weather: { ...scene.weather, intensity: Number(event.target.value) } })} /><code>{Math.round(scene.weather.intensity * 100)}%</code></div></div>
                   <div className="prop-row"><span>Vento</span><input type="number" className="plain-number" min={0} max={3} step={0.05} value={scene.weather.wind} onChange={(event) => setScene({ weather: { ...scene.weather, wind: Number(event.target.value) } })} /></div>
                   <div className="prop-row"><span>Relâmpagos</span><SettingToggle checked={scene.weather.lightning} onChange={() => setScene({ weather: { ...scene.weather, lightning: !scene.weather.lightning } })} label="Ativar relâmpagos" /></div>

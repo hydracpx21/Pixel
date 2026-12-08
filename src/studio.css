@@ -5849,3 +5849,21 @@ body.is-resizing-panels .studio-dock__resizer {
 .scripts-editor--full .scripts-editor__gutter span {
   height: 21.45px;
 }
+
+.scene-editor-grid .select-field,
+.scene-editor-inline .select-field {
+  width: 100%;
+  max-width: none;
+  min-width: 90px;
+  height: 27px;
+  padding: 0 7px;
+  border: 1px solid #2a2e3a;
+  border-radius: 6px;
+  background: #101218;
+  color: #dce5f2;
+  font-size: 11px;
+}
+
+.scene-editor-inline .select-field {
+  flex: 1 1 120px;
+}

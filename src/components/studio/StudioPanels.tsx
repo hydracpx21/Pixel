@@ -640,10 +640,7 @@ function NodeInspector({
           </> : null}
           {ui.kind === "animation2d" ? <>
             <NumberRow label="Quadros por segundo" value={ui.frameRate} min={1} max={60} step={1} onChange={(value) => update((current, id) => current.updateUI(id, { frameRate: Math.max(1, value) }))} />
-            <div className="prop-row"><span>Adicionar quadro</span><select className="prop-select" value="" onChange={(event) => { if (event.target.value) update((current, id) => current.updateUI(id, { frames: [...ui.frames, event.target.value] })); }}>
-              <option value="">Selecionar textura...</option>
-              {(assets?.textures ?? []).map((texture) => <option key={texture.id} value={texture.id}>{texture.name}</option>)}
-            </select></div>
+            <div className="prop-row"><span>Adicionar quadro</span><SelectBox className="prop-select" value="" placeholder="Selecionar textura..." onChange={(next) => { if (next) update((current, id) => current.updateUI(id, { frames: [...ui.frames, next] })); }} options={[{ value: "", label: "Selecionar textura..." }, ...(assets?.textures ?? []).map((texture) => ({ value: texture.id, label: texture.name }))]} /></div>
             <div className="prop-row"><span>Quadros ({ui.frames.length})</span><div className="inline-actions"><button type="button" className="ghost-btn" onClick={() => update((current, id) => current.updateUI(id, { frames: ui.frames.slice(0, -1) }))} disabled={ui.frames.length === 0}>Remover último</button></div></div>
           </> : null}
           {ui.kind === "shape" ? <SelectRow label="Forma" value={ui.shape} options={[{ value: "rect", label: "Retângulo" }, { value: "ellipse", label: "Elipse" }]} onChange={(value) => update((current, id) => current.updateUI(id, { shape: value as "rect" | "ellipse" }))} /> : null}
@@ -780,10 +777,7 @@ function NodeInspector({
           {available.length > 0 ? (
             <div className="prop-row">
               <span>Adicionar</span>
-              <select className="prop-select" value="" onChange={(event) => { if (event.target.value) update((current, id) => current.addScriptToNode(id, event.target.value)); }}>
-                <option value="">Selecionar script...</option>
-                {available.map((script) => <option key={script.id} value={script.id}>{script.name}</option>)}
-              </select>
+              <SelectBox className="prop-select" value="" placeholder="Selecionar script..." onChange={(next) => { if (next) update((current, id) => current.addScriptToNode(id, next)); }} options={[{ value: "", label: "Selecionar script..." }, ...available.map((script) => ({ value: script.id, label: script.name }))]} />
             </div>
           ) : null}
         </Section>
@@ -989,10 +983,7 @@ function AssetInspector({ selection, engine, locked, lastNodeId, onRefresh }: { 
           {assets.scripts.some((script) => !(model.scripts ?? []).includes(script.id)) ? (
             <div className="prop-row">
               <span>Adicionar</span>
-              <select className="prop-select" value="" onChange={(event) => { if (event.target.value) apply(() => engine.setModelScript(model.id, event.target.value, true)); }}>
-                <option value="">Selecionar script...</option>
-                {assets.scripts.filter((script) => !(model.scripts ?? []).includes(script.id)).map((script) => <option key={script.id} value={script.id}>{script.name}</option>)}
-              </select>
+              <SelectBox className="prop-select" value="" placeholder="Selecionar script..." onChange={(next) => { if (next) apply(() => engine.setModelScript(model.id, next, true)); }} options={[{ value: "", label: "Selecionar script..." }, ...assets.scripts.filter((script) => !(model.scripts ?? []).includes(script.id)).map((script) => ({ value: script.id, label: script.name }))]} />
             </div>
           ) : null}
         </Section>

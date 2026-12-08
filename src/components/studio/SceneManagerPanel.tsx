@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import type { GameEngine } from "../../engine/pro/GameEngine";
 import type { SceneConnectionKind, SceneData, SceneManagerIssue } from "../../engine/pro/types";
 import { IconCheck, IconDownload, IconFilm, IconPlus, IconRefresh, IconTrash } from "../icons";
+import { SelectBox } from "./SelectBox";
 
 interface SceneManagerPanelProps {
   engine: GameEngine | null;
@@ -136,10 +137,10 @@ export function SceneManagerPanel({ engine, onRefresh, onNotify }: SceneManagerP
                     <div className="scene-editor-grid">
                       <label>Descrição<textarea value={scene.description ?? ""} rows={2} onChange={(event) => update(scene, { description: event.target.value })} /></label>
                       <label>Etiquetas<input value={(scene.tags ?? []).join(", ")} onChange={(event) => update(scene, { tags: event.target.value.split(",") })} placeholder="gameplay, menu, tutorial" /></label>
-                      <label>Modo de carregamento<select value={scene.loadMode ?? "single"} onChange={(event) => update(scene, { loadMode: event.target.value as SceneData["loadMode"] })}><option value="single">Única</option><option value="additive">Aditiva</option></select></label>
+                      <label>Modo de carregamento<SelectBox className="scene-select" value={scene.loadMode ?? "single"} onChange={(next) => update(scene, { loadMode: next as SceneData["loadMode"] })} options={[{ value: "single", label: "Única" }, { value: "additive", label: "Aditiva" }]} /></label>
                       <label>Ordem<input type="number" value={scene.order ?? 0} onChange={(event) => update(scene, { order: Number(event.target.value) })} /></label>
                       <label className="scene-editor-check"><input type="checkbox" checked={scene.loadOnStart ?? false} onChange={(event) => update(scene, { loadOnStart: event.target.checked })} /> Carregar ao iniciar</label>
-                      <label>Transição<select value={scene.transition?.type ?? "fade"} onChange={(event) => update(scene, { transition: { ...(scene.transition ?? { type: "fade", duration: 0.35, color: "#05070c" }), type: event.target.value as NonNullable<SceneData["transition"]>["type"] } })}><option value="none">Nenhuma</option><option value="fade">Esmaecer</option><option value="black">Preto</option></select></label>
+                      <label>Transição<SelectBox className="scene-select" value={scene.transition?.type ?? "fade"} onChange={(next) => update(scene, { transition: { ...(scene.transition ?? { type: "fade", duration: 0.35, color: "#05070c" }), type: next as NonNullable<SceneData["transition"]>["type"] } })} options={[{ value: "none", label: "Nenhuma" }, { value: "fade", label: "Esmaecer" }, { value: "black", label: "Preto" }]} /></label>
                       <label>Duração (s)<input type="number" min={0} max={10} step={0.05} value={scene.transition?.duration ?? 0.35} onChange={(event) => update(scene, { transition: { ...(scene.transition ?? { type: "fade", duration: 0.35, color: "#05070c" }), duration: Math.max(0, Number(event.target.value)) } })} /></label>
                       <label>Cor<input type="color" value={scene.transition?.color ?? "#05070c"} onChange={(event) => update(scene, { transition: { ...(scene.transition ?? { type: "fade", duration: 0.35, color: "#05070c" }), color: event.target.value } })} /></label>
                     </div>
@@ -152,10 +153,7 @@ export function SceneManagerPanel({ engine, onRefresh, onNotify }: SceneManagerP
                         ))}
                       </div>
                       <div className="scene-editor-inline">
-                        <select value={dependencyTargets[scene.id] ?? ""} onChange={(event) => setDependencyTargets((current) => ({ ...current, [scene.id]: event.target.value }))}>
-                          <option value="">Adicionar dependência...</option>
-                          {otherScenes.filter((item) => !dependencies.includes(item.id)).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-                        </select>
+                        <SelectBox className="scene-select" value={dependencyTargets[scene.id] ?? ""} placeholder="Adicionar dependência..." onChange={(next) => setDependencyTargets((current) => ({ ...current, [scene.id]: next }))} options={[{ value: "", label: "Adicionar dependência..." }, ...otherScenes.filter((item) => !dependencies.includes(item.id)).map((item) => ({ value: item.id, label: item.name }))]} />
                         <button type="button" className="animation-action" disabled={!dependencyTargets[scene.id]} onClick={() => { const target = dependencyTargets[scene.id]; if (!target) return; const added = engine?.addSceneDependency(scene.id, target); onNotify(added ? "Dependência adicionada" : "Dependência recusada"); setDependencyTargets((current) => ({ ...current, [scene.id]: "" })); refresh(); }}>Adicionar</button>
                       </div>
                     </div>
@@ -172,13 +170,8 @@ export function SceneManagerPanel({ engine, onRefresh, onNotify }: SceneManagerP
                         ))}
                       </div>
                       <div className="scene-editor-inline">
-                        <select value={connectionTargets[scene.id] ?? ""} onChange={(event) => setConnectionTargets((current) => ({ ...current, [scene.id]: event.target.value }))}>
-                          <option value="">Conectar a...</option>
-                          {otherScenes.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-                        </select>
-                        <select value={connectionKinds[scene.id] ?? "load"} onChange={(event) => setConnectionKinds((current) => ({ ...current, [scene.id]: event.target.value as SceneConnectionKind }))}>
-                          {CONNECTION_KINDS.map((kind) => <option key={kind.value} value={kind.value}>{kind.label}</option>)}
-                        </select>
+                        <SelectBox className="scene-select" value={connectionTargets[scene.id] ?? ""} placeholder="Conectar a..." onChange={(next) => setConnectionTargets((current) => ({ ...current, [scene.id]: next }))} options={[{ value: "", label: "Conectar a..." }, ...otherScenes.map((item) => ({ value: item.id, label: item.name }))]} />
+                        <SelectBox className="scene-select" value={connectionKinds[scene.id] ?? "load"} onChange={(next) => setConnectionKinds((current) => ({ ...current, [scene.id]: next as SceneConnectionKind }))} options={CONNECTION_KINDS.map((kind) => ({ value: kind.value, label: kind.label }))} />
                         <button type="button" className="animation-action" disabled={!connectionTargets[scene.id]} onClick={() => { const target = connectionTargets[scene.id]; if (!target) return; engine?.addSceneConnection(scene.id, target, connectionKinds[scene.id] ?? "load"); onNotify("Conexão adicionada"); setConnectionTargets((current) => ({ ...current, [scene.id]: "" })); refresh(); }}>Conectar</button>
                       </div>
                     </div>
