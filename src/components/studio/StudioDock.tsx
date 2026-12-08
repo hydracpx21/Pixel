@@ -40,7 +40,7 @@ const FOLDERS: Record<string, { label: string; accept?: string }> = {
   textures: { label: "Texturas", accept: "image/*" },
   materials: { label: "Materiais" },
   shaders: { label: "Shaders" },
-  models: { label: "Modelos", accept: ".glb,.gltf,model/gltf-binary,model/gltf+json" },
+  models: { label: "Modelos", accept: ".fbx,.obj,.dae,.gltf,.glb,.stl,.mtl,.bin,model/gltf-binary,model/gltf+json,image/*" },
   scripts: { label: "Scripts" },
   audio: { label: "Áudio", accept: "audio/*" },
 };
@@ -92,10 +92,11 @@ interface StudioDockProps {
   sceneSettings: SceneSettings | null;
   onRefresh: () => void;
   onNotify: (message: string) => void;
+  onModelFiles?: (files: File[]) => void;
 }
 
 export function StudioDock({
-  open, status, tone, tab, onTab, onClose, engine, assets, logs, animations, selection, stats, playing, paused, physics, sceneSettings, onRefresh, onNotify,
+  open, status, tone, tab, onTab, onClose, engine, assets, logs, animations, selection, stats, playing, paused, physics, sceneSettings, onRefresh, onNotify, onModelFiles,
 }: StudioDockProps) {
   const [folderId, setFolderId] = useState<string | null>(null);
   const [command, setCommand] = useState("");
@@ -118,10 +119,14 @@ export function StudioDock({
     setCommand("");
   };
 
-  const importFile = (file: File) => {
-    if (!engine || !folderId) return;
+  const importFiles = (files: File[]) => {
+    const file = files[0];
+    if (!engine || !folderId || !file) return;
+    if (folderId === "models") {
+      onModelFiles?.(files);
+      return;
+    }
     if (folderId === "textures") void engine.importTexture(file);
-    else if (folderId === "models") void engine.importModel(file);
     else if (folderId === "audio") void engine.importAudio(file);
     onNotify(`Importando ${file.name}`);
     window.setTimeout(onRefresh, 250);
@@ -164,7 +169,7 @@ export function StudioDock({
               <div className="files__actions">
                 {folder && FOLDERS[folder.id]?.accept ? (
                   <>
-                    <input ref={inputRef} type="file" accept={FOLDERS[folder.id].accept} style={{ display: "none" }} onChange={(event) => { const file = event.target.files?.[0]; if (file) importFile(file); event.target.value = ""; }} />
+                    <input ref={inputRef} type="file" multiple={folder.id === "models"} accept={FOLDERS[folder.id].accept} style={{ display: "none" }} onChange={(event) => { const files = Array.from(event.target.files ?? []); if (files.length > 0) importFiles(files); event.target.value = ""; }} />
                     <button type="button" className="files__refresh" onClick={() => inputRef.current?.click()} title="Importar arquivo"><IconPlus size={14} /> Importar</button>
                   </>
                 ) : null}

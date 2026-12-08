@@ -3,6 +3,7 @@ import type { GameEngine } from "../../engine/pro/GameEngine";
 import {
   DEFAULT_BODY,
   type MaterialAsset,
+  type ModelAsset,
   type ShaderAsset,
   type TextureAsset,
 } from "../../engine/pro/types";
@@ -332,7 +333,19 @@ function NodeInspector({
             { value: "cylinder", label: "Cilindro" }, { value: "cone", label: "Cone" }, { value: "torus", label: "Toro" },
             { value: "capsule", label: "Cápsula" }, { value: "octahedron", label: "Octaedro" }, { value: "model", label: "Modelo importado" },
           ]} onChange={(value) => update((current, id) => current.updateMesh(id, { primitive: value as typeof mesh.primitive, modelAssetId: value === "model" ? mesh.modelAssetId : null }))} />
-          {mesh.primitive === "model" ? <SelectRow label="Modelo" value={mesh.modelAssetId ?? ""} options={[{ value: "", label: "Nenhum" }, ...(assets?.models ?? []).map((model) => ({ value: model.id, label: model.name }))]} onChange={(value) => update((current, id) => current.updateMesh(id, { modelAssetId: value || null }))} /> : null}
+          {mesh.primitive === "model" ? <>
+            <SelectRow label="Modelo" value={mesh.modelAssetId ?? ""} options={[{ value: "", label: "Nenhum" }, ...(assets?.models ?? []).map((model) => ({ value: model.id, label: model.name }))]} onChange={(value) => update((current, id) => current.updateMesh(id, { modelAssetId: value || null }))} />
+            {(() => {
+              const model = assets?.models.find((item) => item.id === mesh.modelAssetId);
+              if (!model?.animations?.length) return null;
+              return <SelectRow label="Animação" value={mesh.modelClip ?? ""} options={[{ value: "", label: "Nenhuma" }, ...model.animations.map((name) => ({ value: name, label: name }))]} onChange={(value) => update((current, id) => current.setModelClip(id, value || null))} />;
+            })()}
+            {(() => {
+              const model = assets?.models.find((item) => item.id === mesh.modelAssetId);
+              if (!model?.dimensions) return null;
+              return <div className="prop-row"><span>Dimensões</span><code className="prop-code">{model.dimensions.map((value) => value.toFixed(3)).join(" × ")}</code></div>;
+            })()}
+          </> : null}
           <SelectRow label="Material" value={mesh.materialId ?? ""} options={[{ value: "", label: "Padrão" }, ...materials.map((material) => ({ value: material.id, label: material.name }))]} onChange={(value) => update((current, id) => current.setNodeMaterial(id, value || null))} />
           <ToggleRow label="Projeta sombra" value={mesh.castShadow} onChange={(value) => update((current, id) => current.updateMesh(id, { castShadow: value }))} />
           <ToggleRow label="Recebe sombra" value={mesh.receiveShadow} onChange={(value) => update((current, id) => current.updateMesh(id, { receiveShadow: value }))} />
@@ -546,10 +559,23 @@ function AssetInspector({ selection, engine, locked, lastNodeId, onRefresh }: { 
   }
 
   if (selection.assetKind === "models") {
+    const model = asset as unknown as ModelAsset;
+    const stats = model.stats;
     return (
       <>
         <Section title="Modelo">
-          <div className="prop-row"><span>Arquivo</span><code className="prop-code">{String((asset as { fileName?: string }).fileName ?? "—")}</code></div>
+          <div className="prop-row"><span>Arquivo</span><code className="prop-code">{model.fileName}</code></div>
+          <div className="prop-row"><span>Formato</span><code className="prop-code">{model.format ?? "—"}</code></div>
+          {model.dimensions ? <div className="prop-row"><span>Dimensões</span><code className="prop-code">{model.dimensions.map((value) => value.toFixed(3)).join(" × ")}</code></div> : null}
+          {stats ? <>
+            <div className="prop-row"><span>Nós</span><code className="prop-code">{stats.nodes}</code></div>
+            <div className="prop-row"><span>Malhas</span><code className="prop-code">{stats.meshes}</code></div>
+            <div className="prop-row"><span>Triângulos</span><code className="prop-code">{stats.triangles.toLocaleString("pt-BR")}</code></div>
+            <div className="prop-row"><span>Materiais</span><code className="prop-code">{stats.materials}</code></div>
+            <div className="prop-row"><span>Texturas</span><code className="prop-code">{stats.textures}</code></div>
+            <div className="prop-row"><span>Ossos</span><code className="prop-code">{stats.bones}</code></div>
+          </> : null}
+          {model.animations && model.animations.length > 0 ? <div className="prop-row"><span>Animações</span><code className="prop-code">{model.animations.join(", ")}</code></div> : null}
           <Action onClick={() => apply(() => { engine.addModelNode(selection.id); })}>Criar nó com este modelo</Action>
         </Section>
         <Section title="Avançado" defaultOpen={false}><Action danger onClick={() => apply(() => engine.deleteModel(selection.id))}>Excluir modelo</Action></Section>

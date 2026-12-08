@@ -3,6 +3,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { TransformControls } from "three/examples/jsm/controls/TransformControls.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { sampleTrack } from "./AnimationPlayer";
+import { prepareModelFiles, type PreparedModel } from "./modelImport";
 import { PhysicsSystem } from "./PhysicsSystem";
 import { generateTexture, type GeneratorKind } from "./textures";
 import { createEmptyScene } from "./defaultProject";
@@ -60,6 +61,8 @@ interface NodeRecord {
   material: THREE.Material | null;
   helper: THREE.Object3D | null;
   audio?: THREE.Audio;
+  modelMixer?: THREE.AnimationMixer;
+  modelActions?: Map<string, THREE.AnimationAction>;
 }
 
 interface ScriptInstance {
@@ -363,7 +366,11 @@ export class GameEngine {
       this.disposeObjectTree(this.rootGroup);
       this.rootGroup = null;
     }
-    this.records.forEach((record) => this.removeHelper(record));
+    this.records.forEach((record) => {
+      this.removeHelper(record);
+      record.modelMixer?.stopAllAction();
+      record.modelMixer?.uncacheRoot(record.object);
+    });
     this.records.clear();
     this.particleStates.clear();
     this.shaderMaterials.clear();
@@ -777,7 +784,7 @@ export class GameEngine {
       asset.dataUrl,
       (gltf) => {
         const record = this.records.get(nodeId);
-        if (!record) return;
+        if (!record || record.object !== target) return;
         const root = gltf.scene;
         root.traverse((child) => {
           child.userData.nodeId = nodeId;
@@ -794,10 +801,52 @@ export class GameEngine {
         });
         target.clear();
         target.add(root);
+
+        record.modelMixer?.stopAllAction();
+        record.modelMixer?.uncacheRoot(root);
+        record.modelMixer = undefined;
+        record.modelActions = undefined;
+        if (gltf.animations.length > 0) {
+          const mixer = new THREE.AnimationMixer(root);
+          const actions = new Map<string, THREE.AnimationAction>();
+          gltf.animations.forEach((clip) => actions.set(clip.name, mixer.clipAction(clip)));
+          record.modelMixer = mixer;
+          record.modelActions = actions;
+          const wanted = record.data.mesh?.modelClip;
+          const clipName = wanted && actions.has(wanted) ? wanted : gltf.animations[0]?.name;
+          if (clipName) {
+            record.data.mesh && (record.data.mesh.modelClip = clipName);
+            actions.get(clipName)?.reset().play();
+          }
+        }
+        this.callbacks.onSelection?.(this.getSelection());
+        this.callbacks.onTree?.(this.getTree());
+        if (this.selectedNodeId === nodeId) this.frameSelected();
+        this.queueSave();
       },
       undefined,
       () => this.log(`Falha ao carregar modelo ${asset.name}`, "error"),
     );
+  }
+
+  setModelClip(nodeId: string, clipName: string | null): void {
+    const record = this.records.get(nodeId);
+    const data = this.activeScene.nodes.find((node) => node.id === nodeId);
+    if (!record || !data?.mesh) return;
+    data.mesh.modelClip = clipName;
+    record.modelMixer?.stopAllAction();
+    if (!clipName) {
+      this.callbacks.onSelection?.(this.getSelection());
+      this.queueSave();
+      return;
+    }
+    const action = record.modelActions?.get(clipName);
+    if (action) {
+      action.reset().play();
+      this.log(`Animação do modelo: ${clipName}`, "info");
+    }
+    this.callbacks.onSelection?.(this.getSelection());
+    this.queueSave();
   }
 
   private applyNodeTransform(object: THREE.Object3D, data: NodeData): void {
@@ -864,6 +913,7 @@ export class GameEngine {
       if (this.playing && !this.paused) {
         this.playTime += delta;
         this.updateAnimations();
+        this.updateModelAnimations(delta);
         this.updateScripts(delta);
         this.physics?.step(delta);
         this.updateParticles(delta);
@@ -918,6 +968,10 @@ export class GameEngine {
     const active = this.getActiveCameraObject();
     if (active && (this.playing || this.activeScene.settings.cameraPreview)) return active;
     return this.editorCamera;
+  }
+
+  private updateModelAnimations(delta: number): void {
+    this.records.forEach((record) => record.modelMixer?.update(delta));
   }
 
   private updateAnimations(): void {
@@ -1873,7 +1927,8 @@ export class GameEngine {
   }
 
   addModelNode(modelAssetId: string): string {
-    const data = this.createBaseNode("mesh", "Modelo");
+    const asset = this.project.assets.models.find((item) => item.id === modelAssetId);
+    const data = this.createBaseNode("mesh", asset?.name ?? "Modelo");
     data.mesh = {
       primitive: "model",
       materialId: null,
@@ -2023,12 +2078,10 @@ export class GameEngine {
     this.beginEdit();
     const previous = { ...data.mesh };
     data.mesh = { ...data.mesh, ...patch };
-    if (
-      data.mesh.primitive !== previous.primitive ||
-      data.mesh.modelAssetId !== previous.modelAssetId ||
-      data.mesh.primitive === "model"
-    ) {
+    if (data.mesh.primitive !== previous.primitive || data.mesh.modelAssetId !== previous.modelAssetId) {
       this.rebuildNodeObject(id);
+    } else if (data.mesh.modelClip !== previous.modelClip && data.mesh.primitive === "model") {
+      this.setModelClip(id, data.mesh.modelClip ?? null);
     } else if (data.mesh.materialId !== previous.materialId) {
       this.refreshNodeMaterial(id);
     } else {
@@ -2236,6 +2289,10 @@ export class GameEngine {
     );
     this.removeHelper(record);
     this.transform.detach();
+    record.modelMixer?.stopAllAction();
+    record.modelMixer?.uncacheRoot(record.object);
+    record.modelMixer = undefined;
+    record.modelActions = undefined;
     const next = this.createRecord(record.data);
     children.forEach((child) => next.object.add(child));
     if (parent) {
@@ -2570,28 +2627,39 @@ export class GameEngine {
     this.queueSave();
   }
 
+  commitImportedModel(model: PreparedModel, addToScene = true): string {
+    this.pushHistory();
+    const asset = {
+      id: uid(),
+      name: this.uniqueAssetName("models", model.fileName.replace(/\.[^.]+$/, "") || "Modelo"),
+      dataUrl: model.dataUrl,
+      fileName: model.fileName,
+      format: model.format,
+      dimensions: model.dimensions,
+      stats: model.stats,
+      animations: model.animations,
+    };
+    this.project.assets.models.push(asset);
+    this.emitAssets();
+    const nodeId = addToScene ? this.addModelNode(asset.id) : null;
+    if (!nodeId) this.selectAsset("models", asset.id);
+    this.log(
+      `Modelo importado: ${asset.name} (${model.format}, ${model.dimensions.map((value) => value.toFixed(2)).join(" × ")} unidades)`,
+      "info",
+    );
+    this.queueSave();
+    return nodeId ?? asset.id;
+  }
+
   async importModel(file: File): Promise<void> {
+    let prepared: PreparedModel | null = null;
     try {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result));
-        reader.onerror = () => reject(reader.error);
-        reader.readAsDataURL(file);
-      });
-      const asset = {
-        id: uid(),
-        name: this.uniqueAssetName("models", file.name.replace(/\.[^.]+$/, "") || "Modelo"),
-        dataUrl,
-        fileName: file.name,
-      };
-      this.pushHistory();
-      this.project.assets.models.push(asset);
-      this.emitAssets();
-      this.selectAsset("models", asset.id);
-      this.log(`Modelo importado: ${asset.name}`, "info");
-      this.queueSave();
+      prepared = await prepareModelFiles([file]);
+      this.commitImportedModel(prepared, false);
     } catch (error) {
       this.log(`Falha ao importar modelo: ${(error as Error).message}`, "error");
+    } finally {
+      prepared?.dispose();
     }
   }
 

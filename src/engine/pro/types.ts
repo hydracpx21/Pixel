@@ -38,6 +38,7 @@ export interface MeshComponent {
   primitive: PrimitiveKind;
   materialId: string | null;
   modelAssetId: string | null;
+  modelClip?: string | null;
   castShadow: boolean;
   receiveShadow: boolean;
 }
@@ -218,11 +219,27 @@ export interface ShaderAsset {
   compileError: string | null;
 }
 
+export interface ModelAssetStats {
+  nodes: number;
+  meshes: number;
+  vertices: number;
+  triangles: number;
+  materials: number;
+  textures: number;
+  bones: number;
+  skinnedMeshes: number;
+  animations: number;
+}
+
 export interface ModelAsset {
   id: string;
   name: string;
   dataUrl: string;
   fileName: string;
+  format?: string;
+  dimensions?: [number, number, number];
+  stats?: ModelAssetStats;
+  animations?: string[];
 }
 
 export interface ScriptAsset {

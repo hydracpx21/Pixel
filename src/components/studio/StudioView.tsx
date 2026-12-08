@@ -16,6 +16,7 @@ import type { AssetFolderView, StatsView, StudioSelection, TreeViewNode } from "
 import { toTree } from "./viewTypes";
 import { HierarchyPanel, InspectorPanel } from "./StudioPanels";
 import { StudioDock, type DockTab } from "./StudioDock";
+import { ModelImportDialog } from "./ModelImportDialog";
 import type { TransformPatch } from "./TransformFields";
 import { PixelMark } from "../icons";
 import { TouchModeButton } from "../TouchModeButton";
@@ -97,7 +98,14 @@ function toFolders(assets: AssetCollection): AssetFolderView[] {
     {
       id: "models",
       name: "Modelos",
-      items: assets.models.map((model) => ({ id: model.id, name: model.name, folder: "models", meta: model.fileName })),
+      items: assets.models.map((model) => ({
+        id: model.id,
+        name: model.name,
+        folder: "models",
+        meta: model.format
+          ? `${model.format} · ${model.dimensions?.map((value) => value.toFixed(2)).join(" × ") ?? "—"}`
+          : model.fileName,
+      })),
     },
     {
       id: "scripts",
@@ -131,6 +139,7 @@ export function StudioView({ project, onExit }: StudioViewProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<GameEngine | null>(null);
   const importRef = useRef<HTMLInputElement>(null);
+  const modelInputRef = useRef<HTMLInputElement>(null);
   const [, setReady] = useState(false);
   const [tree, setTree] = useState<TreeViewNode | null>(null);
   const [selection, setSelection] = useState<StudioSelection | null>(null);
@@ -163,6 +172,7 @@ export function StudioView({ project, onExit }: StudioViewProps) {
   const [moreMenu, setMoreMenu] = useState(false);
   const [dialog, setDialog] = useState<"shortcuts" | "about" | "settings" | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [modelFiles, setModelFiles] = useState<File[] | null>(null);
   const [canBack, setCanBack] = useState(false);
   const [canForward, setCanForward] = useState(false);
   const selHistory = useRef<string[]>([]);
@@ -413,6 +423,7 @@ export function StudioView({ project, onExit }: StudioViewProps) {
       items: [
         { label: "Salvar projeto", shortcut: "Ctrl+S", action: saveProject },
         { label: "Exportar projeto JSON", action: () => engine()?.exportProject() },
+        { label: "Importar modelo 3D…", action: () => modelInputRef.current?.click() },
         { label: "Importar projeto JSON", action: () => importRef.current?.click() },
         "sep",
         { label: "Configurações do projeto", action: () => setDialog("settings") },
@@ -474,6 +485,18 @@ export function StudioView({ project, onExit }: StudioViewProps) {
   return (
     <div className={`studio${compact ? " studio--compact" : ""}`}>
       <input ref={importRef} type="file" accept=".json,application/json" style={{ display: "none" }} onChange={(event) => { const file = event.target.files?.[0]; if (file) importProject(file); event.target.value = ""; }} />
+      <input
+        ref={modelInputRef}
+        type="file"
+        multiple
+        accept=".fbx,.obj,.dae,.gltf,.glb,.stl,.mtl,.bin,model/gltf-binary,model/gltf+json,image/*"
+        style={{ display: "none" }}
+        onChange={(event) => {
+          const files = Array.from(event.target.files ?? []);
+          if (files.length > 0) setModelFiles(files);
+          event.target.value = "";
+        }}
+      />
       <header className="studio-menubar">
         <div className="studio-menubar__brand"><PixelMark size={28} /></div>
         <nav className="studio-menubar__menus" aria-label="Menu principal">
@@ -666,6 +689,7 @@ export function StudioView({ project, onExit }: StudioViewProps) {
         sceneSettings={sceneSettings}
         onRefresh={refresh}
         onNotify={notify}
+        onModelFiles={(files) => setModelFiles(files)}
       />
 
       {menuOpen || moreMenu ? <div className="menu-scrim" onClick={() => { setMenuOpen(null); setMoreMenu(false); }} /> : null}
@@ -703,6 +727,20 @@ export function StudioView({ project, onExit }: StudioViewProps) {
             )}
           </div>
         </div>
+      ) : null}
+
+      {modelFiles ? (
+        <ModelImportDialog
+          files={modelFiles}
+          onCancel={() => setModelFiles(null)}
+          onConfirm={(model, addToScene) => {
+            engine()?.commitImportedModel(model, addToScene);
+            setModelFiles(null);
+            setPanels((current) => ({ ...current, left: true, right: true }));
+            notify(`${model.format} importado com escala original`);
+            requestAnimationFrame(refresh);
+          }}
+        />
       ) : null}
 
       {toast ? <div className="studio-toast" role="status"><IconBolt size={15} />{toast}</div> : null}
