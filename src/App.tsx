@@ -178,6 +178,47 @@ export default function App() {
     notify(`Abrindo ${project.name}...`);
   };
 
+  const openProjectFolder = async () => {
+    type FolderHandle = {
+      name: string;
+      getFileHandle: (name: string) => Promise<{ getFile: () => Promise<File> }>;
+    };
+    const picker = (window as unknown as { showDirectoryPicker?: (options?: { mode?: "read" | "readwrite" }) => Promise<FolderHandle> }).showDirectoryPicker;
+    if (!picker) {
+      notify("Abrir pasta local está disponível no Chrome do PC.");
+      return;
+    }
+    try {
+      const handle = await picker({ mode: "read" });
+      let manifest: Partial<Project> | null = null;
+      for (const name of ["project.realengine.json", "project.json"]) {
+        try {
+          const file = await handle.getFileHandle(name);
+          manifest = JSON.parse(await (await file.getFile()).text()) as Partial<Project>;
+          break;
+        } catch {
+          /* try the next manifest name */
+        }
+      }
+      if (!manifest || typeof manifest.name !== "string") throw new Error("manifest ausente");
+      const project: Project = {
+        id: crypto.randomUUID(),
+        name: manifest.name,
+        folder: handle.name,
+        updatedLabel: "Agora",
+        kind: manifest.kind === "2D" ? "2D" : "3D",
+        cover: manifest.cover ?? "cityNight",
+        template: manifest.template ?? "empty",
+      };
+      setProjects((current) => [project, ...current]);
+      setModal(null);
+      setStudioProject(project);
+      notify(`Pasta “${handle.name}” aberta`);
+    } catch {
+      notify("A pasta selecionada não contém um projeto Real Engine.");
+    }
+  };
+
   const showFolder = (project: Project) => {
     notify(`Pasta: ${project.folder}`);
   };
@@ -357,6 +398,7 @@ export default function App() {
           onClose={() => setModal(null)}
           onOpen={openProject}
           onNew={() => setModal({ kind: "new" })}
+          onOpenFolder={() => void openProjectFolder()}
         />
       ) : null}
 

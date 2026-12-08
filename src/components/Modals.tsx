@@ -1,7 +1,7 @@
 import { useEffect, type ReactNode } from "react";
 import type { Project } from "../data/projects";
 import { ProjectCover } from "./ProjectCover";
-import { IconClose, IconFolder, IconPlus } from "./icons";
+import { IconClose, IconFolder, IconFolderOpen, IconPlus } from "./icons";
 
 interface ModalProps {
   title: string;
@@ -45,19 +45,28 @@ interface OpenProjectModalProps {
   onClose: () => void;
   onOpen: (project: Project) => void;
   onNew: () => void;
+  onOpenFolder?: () => void;
 }
 
-export function OpenProjectModal({ projects, onClose, onOpen, onNew }: OpenProjectModalProps) {
+export function OpenProjectModal({ projects, onClose, onOpen, onNew, onOpenFolder }: OpenProjectModalProps) {
   return (
     <Modal
       title="Abrir Projeto"
       subtitle="Selecione um projeto recente para continuar de onde parou."
       onClose={onClose}
       footer={
-        <button type="button" className="btn btn--ghost" onClick={onNew}>
-          <IconPlus size={16} />
-          Novo projeto
-        </button>
+        <>
+          <button type="button" className="btn btn--ghost" onClick={onNew}>
+            <IconPlus size={16} />
+            Novo projeto
+          </button>
+          {onOpenFolder ? (
+            <button type="button" className="btn btn--primary" onClick={onOpenFolder}>
+              <IconFolderOpen size={16} />
+              Abrir pasta local
+            </button>
+          ) : null}
+        </>
       }
     >
       <ul className="open-list">

@@ -22,6 +22,16 @@ const LANGUAGES = ["GDScript (Padrão)", "TypeScript", "C#"];
 const FEATURES = ["Cena limpa, sem conteúdo de exemplo", "Câmera configurada", "Iluminação básica"];
 const DESCRIPTION = "Um projeto limpo para começar do zero. O editor abre automaticamente após a criação.";
 
+type DirectoryHandleLike = {
+  name: string;
+  getDirectoryHandle: (name: string, options?: { create?: boolean }) => Promise<DirectoryHandleLike>;
+  getFileHandle: (name: string, options?: { create?: boolean }) => Promise<{ createWritable: () => Promise<{ write: (data: string) => Promise<void>; close: () => Promise<void> }> }>;
+};
+
+function projectSlug(name: string) {
+  return name.replace(/[^\p{L}\p{N}]+/gu, "") || "Projeto";
+}
+
 interface CreateProjectViewProps {
   onCancel: () => void;
   onCreate: (payload: {
@@ -29,7 +39,7 @@ interface CreateProjectViewProps {
     kind: ProjectKind;
     template: string;
     location: string;
-  }) => void;
+  }) => void | Promise<void>;
 }
 
 export function CreateProjectView({ onCancel, onCreate }: CreateProjectViewProps) {
@@ -39,6 +49,9 @@ export function CreateProjectView({ onCancel, onCreate }: CreateProjectViewProps
   const [renderer, setRenderer] = useState(RENDERERS[0]);
   const [language, setLanguage] = useState(LANGUAGES[0]);
   const [error, setError] = useState(false);
+  const [folderHandle, setFolderHandle] = useState<DirectoryHandleLike | null>(null);
+  const [folderMessage, setFolderMessage] = useState("");
+  const [creating, setCreating] = useState(false);
   const nameRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -55,14 +68,50 @@ export function CreateProjectView({ onCancel, onCreate }: CreateProjectViewProps
 
   const chooseKind = (next: ProjectKind) => setKind(next);
 
-  const submit = () => {
+  const chooseFolder = async () => {
+    const picker = (window as unknown as { showDirectoryPicker?: (options?: { mode?: "read" | "readwrite" }) => Promise<DirectoryHandleLike> }).showDirectoryPicker;
+    if (!picker) {
+      setFolderMessage("Seleção de pasta real indisponível neste navegador. Digite o caminho ou use o Chrome no PC.");
+      return;
+    }
+    try {
+      const handle = await picker({ mode: "readwrite" });
+      setFolderHandle(handle);
+      setLocation(handle.name);
+      setFolderMessage(`Pasta local conectada: ${handle.name}`);
+    } catch {
+      setFolderMessage("Seleção de pasta cancelada.");
+    }
+  };
+
+  const submit = async () => {
     const trimmed = name.trim();
     if (!trimmed) {
       setError(true);
       nameRef.current?.focus();
       return;
     }
-    onCreate({ name: trimmed, kind, template: "empty", location: location.trim() || "D:\\Projetos" });
+    if (creating) return;
+    setCreating(true);
+    try {
+      if (folderHandle) {
+        const directory = await folderHandle.getDirectoryHandle(projectSlug(trimmed), { create: true });
+        const file = await directory.getFileHandle("project.realengine.json", { create: true });
+        const writable = await file.createWritable();
+        await writable.write(JSON.stringify({ name: trimmed, kind, version: 1, createdAt: new Date().toISOString() }, null, 2));
+        await writable.close();
+      }
+      await onCreate({
+        name: trimmed,
+        kind,
+        template: "empty",
+        location: folderHandle?.name || location.trim() || "D:\\Projetos",
+      });
+    } catch {
+      setFolderMessage("Não foi possível criar a pasta do projeto. Verifique a permissão de escrita.");
+    } finally {
+      setCreating(false);
+    }
   };
 
   return (
@@ -111,14 +160,19 @@ export function CreateProjectView({ onCancel, onCreate }: CreateProjectViewProps
                 <input
                   id="project-location"
                   value={location}
-                  onChange={(event) => setLocation(event.target.value)}
+                  onChange={(event) => {
+                    setLocation(event.target.value);
+                    setFolderHandle(null);
+                    setFolderMessage("");
+                  }}
                   placeholder="D:\Projetos"
                 />
               </div>
-              <button type="button" className="path-field__browse" aria-label="Escolher pasta" title="Escolher pasta">
+              <button type="button" className="path-field__browse" onClick={() => void chooseFolder()} aria-label="Escolher pasta" title="Escolher pasta local">
                 <IconFolderOpen size={20} />
               </button>
             </div>
+            <span className="create-folder-hint">{folderMessage || "No Chrome do PC, escolha uma pasta real; o projeto será criado dentro dela."}</span>
           </div>
 
           <div className="create-field">
@@ -215,11 +269,11 @@ export function CreateProjectView({ onCancel, onCreate }: CreateProjectViewProps
       </div>
 
       <footer className="create__footer">
-        <button type="button" className="create-cancel" onClick={onCancel}>
+        <button type="button" className="create-cancel" onClick={onCancel} disabled={creating}>
           <IconArrowLeft size={20} />
           Cancelar
         </button>
-        <button type="button" className="create-submit" onClick={submit}>
+        <button type="button" className="create-submit" onClick={submit} disabled={creating}>
           <IconPlus size={22} />
           Criar Projeto
         </button>
