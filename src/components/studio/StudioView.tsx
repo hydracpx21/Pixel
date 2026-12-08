@@ -32,6 +32,7 @@ import {
   IconCamera,
   IconClose,
   IconCode,
+  IconCollapse,
   IconCube,
   IconCursor,
   IconGrid,
@@ -181,6 +182,8 @@ export function StudioView({ project, onExit, onNewProject }: StudioViewProps) {
     const compactViewport = isCompactViewport();
     return { left: !compactViewport, right: !compactViewport, dock: false };
   });
+  const [viewportFocus, setViewportFocus] = useState(false);
+  const panelsBeforeFocus = useRef<{ left: boolean; right: boolean; dock: boolean } | null>(null);
   const [panelSizes, setPanelSizes] = useState(() => {
     try {
       const saved = JSON.parse(localStorage.getItem("pixel_studio_layout_v1") || "{}") as Partial<{ left: number; right: number; dock: number }>;
@@ -360,6 +363,18 @@ export function StudioView({ project, onExit, onNewProject }: StudioViewProps) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
+  useEffect(() => {
+    if (!viewportFocus) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      setViewportFocus(false);
+      if (panelsBeforeFocus.current) setPanels(panelsBeforeFocus.current);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [viewportFocus]);
+
   const changeTool = (next: ToolMode) => {
     engine()?.setTool(next);
     setTool(next);
@@ -414,7 +429,29 @@ export function StudioView({ project, onExit, onNewProject }: StudioViewProps) {
     window.addEventListener("pointerup", up);
   };
 
+  const enterViewportFocus = () => {
+    panelsBeforeFocus.current = panels;
+    setViewportFocus(true);
+    setPanels({ left: false, right: false, dock: false });
+  };
+
+  const exitViewportFocus = () => {
+    setViewportFocus(false);
+    if (panelsBeforeFocus.current) setPanels(panelsBeforeFocus.current);
+  };
+
+  const toggleViewportFocus = () => {
+    if (viewportFocus) exitViewportFocus();
+    else enterViewportFocus();
+  };
+
   const togglePanel = (panel: "left" | "right" | "dock") => {
+    if (viewportFocus) {
+      const restored = panelsBeforeFocus.current ?? { left: false, right: false, dock: false };
+      setViewportFocus(false);
+      setPanels({ ...restored, [panel]: !restored[panel] });
+      return;
+    }
     setPanels((current) => {
       const open = !current[panel];
       if (compact) return { left: false, right: false, dock: false, [panel]: open };
@@ -605,6 +642,8 @@ export function StudioView({ project, onExit, onNewProject }: StudioViewProps) {
   };
 
   const resetLayout = () => {
+    setViewportFocus(false);
+    panelsBeforeFocus.current = null;
     setPanels({ left: true, right: true, dock: false });
     setPanelSizes({ left: 300, right: 300, dock: 288 });
     notify("Layout restaurado");
@@ -723,7 +762,7 @@ export function StudioView({ project, onExit, onNewProject }: StudioViewProps) {
         { label: panels.right ? "Ocultar Inspetor" : "Mostrar Inspetor", action: () => togglePanel("right") },
         { label: panels.dock ? "Ocultar painel inferior" : "Mostrar painel inferior", action: () => togglePanel("dock") },
         "sep",
-        { label: "Expandir viewport", action: () => { setPanels({ left: false, right: false, dock: false }); notify("Viewport expandido"); } },
+        { label: viewportFocus ? "Sair do foco do viewport" : "Expandir viewport", action: toggleViewportFocus },
         { label: "Restaurar layout padrão", action: resetLayout },
         "sep",
         { label: fullscreen ? "Sair da tela cheia" : "Tela cheia", action: toggleFullscreen },
@@ -747,7 +786,7 @@ export function StudioView({ project, onExit, onNewProject }: StudioViewProps) {
   const tone = playing ? (paused ? "paused" : "playing") : "ready";
 
   return (
-    <div className={`studio${compact ? " studio--compact" : ""}`}>
+    <div className={`studio${compact ? " studio--compact" : ""}${viewportFocus ? " studio--viewport-focus" : ""}`}>
       <input ref={importRef} type="file" accept=".json,application/json" style={{ display: "none" }} onChange={(event) => { const file = event.target.files?.[0]; if (file) importProject(file); event.target.value = ""; }} />
       <input ref={textureInputRef} type="file" accept="image/*" style={{ display: "none" }} onChange={(event) => { const file = event.target.files?.[0]; if (file) void engine()?.importTexture(file).then(refresh); event.target.value = ""; }} />
       <input id="skybox-file-input" ref={skyboxInputRef} type="file" multiple accept=".fbx,.obj,.dae,.gltf,.glb,.stl,.mtl,.bin,model/gltf-binary,model/gltf+json" style={{ display: "none" }} onChange={(event) => { const files = Array.from(event.target.files ?? []); const current = engine(); if (files.length > 0 && current) void current.importSkybox(files).then(refresh); event.target.value = ""; }} />
@@ -840,7 +879,18 @@ export function StudioView({ project, onExit, onNewProject }: StudioViewProps) {
             ))}
             <button type="button" className="viewport__tab-add" onClick={() => { const current = engine(); current?.createScene(workspace); const root = current?.getTree()[0]; if (root) setExpanded((prev) => new Set(prev).add(root.id)); refresh(); }} aria-label="Nova cena vazia" title="Nova cena vazia"><IconPlus size={14} /></button>
             <div className="viewport__tabs-right">
-              <button type="button" className="icon-btn" onClick={() => setPanels({ left: false, right: false, dock: false })} aria-label="Expandir viewport" title="Expandir viewport"><IconExpand size={15} /></button>
+              {viewportFocus ? <span className="viewport-focus-badge"><i /> Foco</span> : null}
+              <button
+                type="button"
+                className={`viewport-expand${viewportFocus ? " is-active" : ""}`}
+                onClick={toggleViewportFocus}
+                aria-pressed={viewportFocus}
+                aria-label={viewportFocus ? "Sair do foco do viewport" : "Expandir viewport"}
+                title={viewportFocus ? "Sair do foco do viewport (Esc)" : "Expandir viewport"}
+              >
+                {viewportFocus ? <IconCollapse size={14} /> : <IconExpand size={14} />}
+                <span>{viewportFocus ? "Sair do foco" : "Expandir"}</span>
+              </button>
             </div>
           </div>
 

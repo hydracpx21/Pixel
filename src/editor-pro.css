@@ -1470,3 +1470,121 @@
     padding: 12px 16px;
   }
 }
+
+/* ---------- viewport focus mode ---------- */
+
+.viewport__tabs-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.viewport-expand {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid #2a2a33;
+  border-radius: 6px;
+  background: #121218;
+  color: #c9c9d4;
+  font-size: 11px;
+  font-weight: 500;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.viewport-expand:hover {
+  border-color: #3a3a46;
+  background: #1a1a21;
+  color: #fff;
+}
+
+.viewport-expand.is-active {
+  border-color: #2f81f7;
+  background: #12233c;
+  color: #eaf2ff;
+  box-shadow: 0 0 0 1px rgba(47, 129, 247, 0.18);
+}
+
+.viewport-focus-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid #1f3f6e;
+  border-radius: 4px;
+  background: #0d1a2b;
+  color: #8fc2ff;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.viewport-focus-badge i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #2f81f7;
+  box-shadow: 0 0 8px #2f81f7;
+}
+
+.studio--viewport-focus .studio__main {
+  grid-template-columns: minmax(0, 1fr) !important;
+  gap: 0;
+  padding: 0;
+}
+
+.studio--viewport-focus .studio__center {
+  gap: 0;
+  padding: 8px;
+}
+
+.studio--viewport-focus .studio__left,
+.studio--viewport-focus .studio__right,
+.studio--viewport-focus .studio-dock {
+  display: none;
+}
+
+.studio--viewport-focus .studio-toolbar__group--right .panel-toggle {
+  display: none !important;
+}
+
+.studio--viewport-focus .viewport {
+  border-right: 0;
+  border-bottom: 0;
+  border-left: 0;
+  border-radius: 0;
+}
+
+.studio--viewport-focus .viewport__tabs {
+  height: 44px;
+  padding-left: 4px;
+}
+
+@media (max-width: 560px) {
+  .viewport-expand {
+    width: 28px;
+    padding: 0;
+  }
+
+  .viewport-expand span {
+    display: none;
+  }
+
+  .viewport-expand.is-active {
+    width: auto;
+    padding: 0 9px;
+  }
+
+  .viewport-expand.is-active span {
+    display: inline;
+  }
+
+  .viewport-focus-badge {
+    display: none;
+  }
+}
