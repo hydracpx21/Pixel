@@ -1014,7 +1014,7 @@ function SettingsDialog({ engine, scene, render, onRefresh }: { engine: GameEngi
           <div className="prop-row"><span>Início / fim</span><div className="inline-actions"><input type="number" className="plain-number" value={scene.fogNear} onChange={(event) => setScene({ fogNear: Number(event.target.value) })} /><input type="number" className="plain-number" value={scene.fogFar} onChange={(event) => setScene({ fogFar: Number(event.target.value) })} /></div></div>
         </> : null}
         <div className="prop-row"><span>Grade</span><button type="button" role="switch" aria-checked={scene.gridVisible} className={`toggle toggle--sm${scene.gridVisible ? " is-on" : ""}`} onClick={() => setScene({ gridVisible: !scene.gridVisible })}><span className="toggle__thumb" /></button></div>
-        <div className="prop-row"><span>Tamanho / divisões</span><div className="inline-actions"><input type="number" className="plain-number" value={scene.gridSize} onChange={(event) => setScene({ gridSize: Number(event.target.value) })} /><input type="number" className="plain-number" value={scene.gridDivisions} onChange={(event) => setScene({ gridDivisions: Number(event.target.value) })} /></div></div>
+        <div className="prop-row"><span>Célula (un.) / divisões</span><div className="inline-actions"><input type="number" className="plain-number" value={scene.gridSize} onChange={(event) => setScene({ gridSize: Number(event.target.value) })} /><input type="number" className="plain-number" value={scene.gridDivisions} onChange={(event) => setScene({ gridDivisions: Number(event.target.value) })} /></div></div>
       </section>
       <section className="settings-wide">
         <h3>Atmosfera 3D</h3>

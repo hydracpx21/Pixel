@@ -4,6 +4,7 @@ import { TransformControls } from "three/examples/jsm/controls/TransformControls
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { sampleTrack } from "./AnimationPlayer";
 import { prepareModelFiles, type PreparedModel } from "./modelImport";
+import { InfiniteGrid } from "./infiniteGrid";
 import { normalizeAtmosphere, SkyAtmosphere } from "./skySystem";
 import { PhysicsSystem } from "./PhysicsSystem";
 import { generateTexture, type GeneratorKind } from "./textures";
@@ -109,8 +110,9 @@ export class GameEngine {
   private rootGroup: THREE.Group | null = null;
   private records = new Map<string, NodeRecord>();
   private sceneAmbient: THREE.AmbientLight | null = null;
-  private grid3D: THREE.GridHelper;
+  private grid3D: InfiniteGrid;
   private grid2D: THREE.LineSegments;
+  private gridViewport = new THREE.Vector2();
   private audioListener: THREE.AudioListener;
   private atmosphere: SkyAtmosphere;
   private atmosphereSaveAt = 0;
@@ -230,12 +232,8 @@ export class GameEngine {
 
     this.toonGradient = this.createGradientMap();
 
-    this.grid3D = new THREE.GridHelper(40, 40, 0x2f81f7, 0x23232c);
-    const gridMaterial = this.grid3D.material as THREE.Material;
-    gridMaterial.transparent = true;
-    gridMaterial.opacity = 0.45;
-    this.grid3D.position.y = 0.02;
-    this.scene3D.add(this.grid3D);
+    this.grid3D = new InfiniteGrid();
+    this.scene3D.add(this.grid3D.mesh);
 
     this.grid2D = this.create2DGrid(24, 24);
     this.grid2D.position.z = -25;
@@ -420,9 +418,7 @@ export class GameEngine {
       record.object.visible = data.visible;
     }
 
-    this.grid3D.visible = settings.gridVisible && this.getWorkspace() === "3d";
-    this.grid3D.scale.setScalar(settings.gridSize / 40);
-    this.grid3D.position.y = 0.02;
+    this.grid3D.mesh.visible = settings.gridVisible && this.getWorkspace() === "3d";
     this.grid2D.visible = settings.gridVisible && this.getWorkspace() === "2d";
     this.grid2D.parent?.remove(this.grid2D);
     this.scene.add(this.grid2D);
@@ -943,6 +939,7 @@ export class GameEngine {
       });
 
       const renderCamera = this.renderCamera();
+      this.updateEditorGrid(renderCamera);
       this.updateAtmosphere(delta, renderCamera);
       this.renderer.render(this.scene, renderCamera);
       this.cpu = performance.now() - started;
@@ -997,6 +994,15 @@ export class GameEngine {
         ? new THREE.Fog(settings.fogColor, settings.fogNear, settings.fogFar)
         : null;
     }
+  }
+
+  private updateEditorGrid(camera: THREE.Camera): void {
+    const settings = this.activeScene.settings;
+    const visible = !this.playing && settings.gridVisible && this.getWorkspace() === "3d";
+    this.renderer.getDrawingBufferSize(this.gridViewport);
+    const cell = settings.gridSize / Math.max(1, settings.gridDivisions);
+    this.grid3D.update(camera, this.gridViewport, cell, visible);
+    this.grid2D.visible = !this.playing && settings.gridVisible && this.getWorkspace() === "2d";
   }
 
   private updateAtmosphere(delta: number, camera: THREE.Camera): void {
@@ -1917,9 +1923,8 @@ export class GameEngine {
       this.sceneAmbient.color.set(settings.ambientColor);
       this.sceneAmbient.intensity = settings.ambientIntensity;
     }
-    this.grid3D.visible = settings.gridVisible && this.getWorkspace() === "3d";
+    this.grid3D.mesh.visible = settings.gridVisible && this.getWorkspace() === "3d";
     this.grid2D.visible = settings.gridVisible && this.getWorkspace() === "2d";
-    this.grid3D.scale.setScalar(settings.gridSize / 40);
     this.rebuild2DGrid(settings.gridSize, settings.gridDivisions);
     if (this.physics) {
       this.physics.setGravity(settings.gravity);
@@ -3261,6 +3266,7 @@ export class GameEngine {
     this.geometryCache.clear();
     this.toonGradient.dispose();
     this.atmosphere.dispose();
+    this.grid3D.dispose();
     if (this.rootGroup) this.disposeObjectTree(this.rootGroup);
     this.renderer.dispose();
   }
