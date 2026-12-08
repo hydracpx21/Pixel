@@ -1014,14 +1014,18 @@ export class GameEngine {
     const workspace = this.getWorkspace() === "3d";
     const skybox = workspace && this.skyboxActive(settings);
     const active = settings.sky.enabled && workspace && !skybox;
+    const animeSky = active && settings.sky.animeSky;
     this.atmosphere.setVisible(active);
+    this.atmosphere.setDomeVisible(!animeSky);
     if (skybox) {
       scene.background = null;
       scene.fog = settings.fogEnabled
         ? new THREE.Fog(settings.fogColor, settings.fogNear, settings.fogFar)
         : null;
     } else if (active) {
-      scene.background = null;
+      scene.background = animeSky ? this.atmosphere.animeBackground : null;
+      const backgroundRotation = (scene as THREE.Scene & { backgroundRotation?: THREE.Euler }).backgroundRotation;
+      backgroundRotation?.set(0, THREE.MathUtils.degToRad(settings.sky.animeRotation), 0);
       if (settings.fogEnabled) {
         scene.fog = new THREE.Fog(settings.fogColor, settings.fogNear, settings.fogFar);
       } else {

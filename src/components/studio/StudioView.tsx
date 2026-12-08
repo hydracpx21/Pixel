@@ -1166,7 +1166,7 @@ api.animation.stopModel()`}</pre>
   );
 }
 
-const SKY_PRESET_LABELS = { amanhecer: "Amanhecer", meiodia: "Meio-dia", entardecer: "Entardecer", noite: "Noite", tempestade: "Tempestade" } as const;
+const SKY_PRESET_LABELS = { anime: "Anime", amanhecer: "Amanhecer", meiodia: "Meio-dia", entardecer: "Entardecer", noite: "Noite", tempestade: "Tempestade" } as const;
 
 function formatSkyTime(time: number): string {
   const hours = Math.floor(time) % 24;
@@ -1180,11 +1180,12 @@ function applySkyPreset(
   setScene: (patch: Partial<SceneSettings>) => void,
 ): void {
   const presets: Record<keyof typeof SKY_PRESET_LABELS, { sky: Partial<SkySettings>; weather: Partial<WeatherSettings> }> = {
-    amanhecer: { sky: { timeOfDay: 6.2, zenithColor: "#345a8a", horizonColor: "#f0b48c", sunColor: "#ffd0a0", haze: 0.42, cloudCoverage: 0.38 }, weather: { mode: "clear", intensity: 0.35 } },
-    meiodia: { sky: { timeOfDay: 12, zenithColor: "#1e5fa8", horizonColor: "#b9d8ee", sunColor: "#fff2cf", haze: 0.22, cloudCoverage: 0.42 }, weather: { mode: "clear", intensity: 0.4 } },
-    entardecer: { sky: { timeOfDay: 18.1, zenithColor: "#28395f", horizonColor: "#ef8b5b", sunColor: "#ff9d5c", haze: 0.38, cloudCoverage: 0.5 }, weather: { mode: "clear", intensity: 0.45 } },
-    noite: { sky: { timeOfDay: 0.5, zenithColor: "#030816", horizonColor: "#18233b", groundColor: "#080b12", sunColor: "#9fb6ff", moonColor: "#dce6ff", moonIntensity: 0.8, starIntensity: 1.5, haze: 0.12, cloudCoverage: 0.06, cloudDensity: 0.5 }, weather: { mode: "clear", intensity: 0.2 } },
-    tempestade: { sky: { timeOfDay: 15.5, zenithColor: "#202b38", horizonColor: "#596a78", sunColor: "#aab5c2", cloudColor: "#aab5c2", cloudShadowColor: "#6b7887", cloudCoverage: 0.58, cloudDensity: 1.25, cloudSpeed: 1.8, haze: 0.5 }, weather: { mode: "storm", intensity: 1.15, wind: 1.8, lightning: true } },
+    anime: { sky: { animeSky: true, timeOfDay: 10.5, zenithColor: "#1d5cb4", horizonColor: "#dff4ff", groundColor: "#a8d4ee", sunColor: "#fff6cf", cloudColor: "#fffdf4", cloudShadowColor: "#9fbce4", cloudCoverage: 0.52, cloudDensity: 1.35, cloudSpeed: 0.35, cloudScale: 0.025, cloudHeight: 70, cloudThickness: 34, haze: 0.1 }, weather: { mode: "clear", intensity: 0.35 } },
+    amanhecer: { sky: { animeSky: false, timeOfDay: 6.2, zenithColor: "#345a8a", horizonColor: "#f0b48c", sunColor: "#ffd0a0", haze: 0.42, cloudCoverage: 0.38 }, weather: { mode: "clear", intensity: 0.35 } },
+    meiodia: { sky: { animeSky: false, timeOfDay: 12, zenithColor: "#1e5fa8", horizonColor: "#b9d8ee", sunColor: "#fff2cf", haze: 0.22, cloudCoverage: 0.42 }, weather: { mode: "clear", intensity: 0.4 } },
+    entardecer: { sky: { animeSky: false, timeOfDay: 18.1, zenithColor: "#28395f", horizonColor: "#ef8b5b", sunColor: "#ff9d5c", haze: 0.38, cloudCoverage: 0.5 }, weather: { mode: "clear", intensity: 0.45 } },
+    noite: { sky: { animeSky: false, timeOfDay: 0.5, zenithColor: "#030816", horizonColor: "#18233b", groundColor: "#080b12", sunColor: "#9fb6ff", moonColor: "#dce6ff", moonIntensity: 0.8, starIntensity: 1.5, haze: 0.12, cloudCoverage: 0.06, cloudDensity: 0.5 }, weather: { mode: "clear", intensity: 0.2 } },
+    tempestade: { sky: { animeSky: false, timeOfDay: 15.5, zenithColor: "#202b38", horizonColor: "#596a78", sunColor: "#aab5c2", cloudColor: "#aab5c2", cloudShadowColor: "#6b7887", cloudCoverage: 0.58, cloudDensity: 1.25, cloudSpeed: 1.8, haze: 0.5 }, weather: { mode: "storm", intensity: 1.15, wind: 1.8, lightning: true } },
   };
   const selected = presets[preset];
   setScene({ sky: { ...scene.sky, ...selected.sky }, weather: { ...scene.weather, ...selected.weather } });
@@ -1240,6 +1241,8 @@ function SettingsDialog({ engine, scene, render, onRefresh, onImportSkybox }: { 
           <div className="sky-group">
             <h4>Céu e ciclo</h4>
             <div className="prop-row"><span>Atmosfera</span><button type="button" role="switch" aria-checked={scene.sky.enabled} className={`toggle toggle--sm${scene.sky.enabled ? " is-on" : ""}`} onClick={() => setScene({ sky: { ...scene.sky, enabled: !scene.sky.enabled } })}><span className="toggle__thumb" /></button></div>
+            <div className="prop-row"><span>Céu anime</span><button type="button" role="switch" aria-checked={scene.sky.animeSky} className={`toggle toggle--sm${scene.sky.animeSky ? " is-on" : ""}`} onClick={() => setScene({ sky: { ...scene.sky, animeSky: !scene.sky.animeSky } })}><span className="toggle__thumb" /></button></div>
+            {scene.sky.animeSky ? <div className="prop-row"><span>Rotação do céu</span><div className="sky-inline"><input className="sky-range" type="range" min={0} max={360} step={1} value={scene.sky.animeRotation} onChange={(event) => setScene({ sky: { ...scene.sky, animeRotation: Number(event.target.value) } })} /><code>{Math.round(scene.sky.animeRotation)}°</code></div></div> : null}
             <div className="prop-row"><span>Hora</span><div className="sky-inline"><input className="sky-range" type="range" min={0} max={24} step={0.05} value={scene.sky.timeOfDay} onChange={(event) => setScene({ sky: { ...scene.sky, timeOfDay: Number(event.target.value) } })} /><code>{formatSkyTime(scene.sky.timeOfDay)}</code></div></div>
             <div className="prop-row"><span>Ciclo automático</span><button type="button" role="switch" aria-checked={scene.sky.autoCycle} className={`toggle toggle--sm${scene.sky.autoCycle ? " is-on" : ""}`} onClick={() => setScene({ sky: { ...scene.sky, autoCycle: !scene.sky.autoCycle } })}><span className="toggle__thumb" /></button></div>
             <div className="prop-row"><span>Velocidade do ciclo</span><input type="number" className="plain-number" min={0} max={8} step={0.1} value={scene.sky.cycleSpeed} onChange={(event) => setScene({ sky: { ...scene.sky, cycleSpeed: Number(event.target.value) } })} /></div>
@@ -1279,7 +1282,7 @@ function SettingsDialog({ engine, scene, render, onRefresh, onImportSkybox }: { 
             <div className="prop-row"><span>Vento</span><input type="number" className="plain-number" min={0} max={3} step={0.05} value={scene.weather.wind} onChange={(event) => setScene({ weather: { ...scene.weather, wind: Number(event.target.value) } })} /></div>
             <div className="prop-row"><span>Relâmpagos</span><button type="button" role="switch" aria-checked={scene.weather.lightning} className={`toggle toggle--sm${scene.weather.lightning ? " is-on" : ""}`} onClick={() => setScene({ weather: { ...scene.weather, lightning: !scene.weather.lightning } })}><span className="toggle__thumb" /></button></div>
             <div className="sky-presets">
-              {(["amanhecer", "meiodia", "entardecer", "noite", "tempestade"] as const).map((preset) => (
+              {(["anime", "amanhecer", "meiodia", "entardecer", "noite", "tempestade"] as const).map((preset) => (
                 <button key={preset} type="button" className="ghost-btn" onClick={() => applySkyPreset(preset, scene, setScene)}>{SKY_PRESET_LABELS[preset]}</button>
               ))}
             </div>

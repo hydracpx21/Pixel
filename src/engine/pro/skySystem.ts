@@ -224,6 +224,7 @@ void main() {
 export class SkyAtmosphere {
   private group = new THREE.Group();
   private dome: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>;
+  private animeTexture: THREE.Texture;
   private weatherPoints: THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial>;
   private sunLight = new THREE.DirectionalLight(0xfff1c9, 1.2);
   private moonLight = new THREE.DirectionalLight(0xc9d9ff, 0.2);
@@ -278,6 +279,14 @@ export class SkyAtmosphere {
     this.dome.renderOrder = -1000;
     this.group.add(this.dome);
 
+    this.animeTexture = new THREE.TextureLoader().load(`${import.meta.env.BASE_URL}textures/anime-sky.jpg`);
+    this.animeTexture.mapping = THREE.EquirectangularReflectionMapping;
+    this.animeTexture.colorSpace = THREE.SRGBColorSpace;
+    this.animeTexture.wrapS = THREE.RepeatWrapping;
+    this.animeTexture.wrapT = THREE.ClampToEdgeWrapping;
+    this.animeTexture.minFilter = THREE.LinearMipmapLinearFilter;
+    this.animeTexture.magFilter = THREE.LinearFilter;
+
     const count = 1500;
     const positions = new Float32Array(count * 3);
     const seeds = new Float32Array(count);
@@ -326,6 +335,14 @@ export class SkyAtmosphere {
 
   setVisible(visible: boolean): void {
     this.group.visible = visible;
+  }
+
+  setDomeVisible(visible: boolean): void {
+    this.dome.visible = visible;
+  }
+
+  get animeBackground(): THREE.Texture {
+    return this.animeTexture;
   }
 
   get timeOfDay(): number {

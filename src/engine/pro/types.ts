@@ -344,6 +344,8 @@ export type WeatherMode = "clear" | "cloudy" | "rain" | "snow" | "storm";
 
 export interface SkySettings {
   enabled: boolean;
+  animeSky: boolean;
+  animeRotation: number;
   timeOfDay: number;
   autoCycle: boolean;
   cycleSpeed: number;
@@ -543,6 +545,8 @@ export interface EngineCallbacks {
 
 export const DEFAULT_SKY: SkySettings = {
   enabled: true,
+  animeSky: true,
+  animeRotation: 0,
   timeOfDay: 10.5,
   autoCycle: true,
   cycleSpeed: 1,
@@ -550,20 +554,20 @@ export const DEFAULT_SKY: SkySettings = {
   moonIntensity: 0.3,
   starIntensity: 0.85,
   ambientIntensity: 0.38,
-  zenithColor: "#1d5b9d",
-  horizonColor: "#c9deee",
-  groundColor: "#27333e",
-  sunColor: "#fff1c9",
+  zenithColor: "#1d5cb4",
+  horizonColor: "#dff4ff",
+  groundColor: "#a8d4ee",
+  sunColor: "#fff6cf",
   moonColor: "#c9d9ff",
-  cloudColor: "#f5f1e8",
-  cloudShadowColor: "#75839a",
-  cloudCoverage: 0.44,
-  cloudDensity: 1.25,
-  cloudSpeed: 0.55,
-  cloudScale: 0.03,
-  cloudHeight: 120,
-  cloudThickness: 54,
-  haze: 0.22,
+  cloudColor: "#fffdf4",
+  cloudShadowColor: "#9fbce4",
+  cloudCoverage: 0.52,
+  cloudDensity: 1.35,
+  cloudSpeed: 0.35,
+  cloudScale: 0.025,
+  cloudHeight: 70,
+  cloudThickness: 34,
+  haze: 0.1,
 };
 
 export const DEFAULT_SKYBOX: SkyboxSettings = {
