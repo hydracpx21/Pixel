@@ -112,6 +112,7 @@ export interface MeshComponent {
   modelAssetId: string | null;
   modelClip?: string | null;
   partTextures?: Record<string, string>;
+  autoRig?: boolean;
   castShadow: boolean;
   receiveShadow: boolean;
 }
@@ -207,6 +208,7 @@ export interface NodeData {
   audio?: AudioComponent;
   particles?: ParticleComponent;
   ui?: UIComponent;
+  bonePose?: Record<string, BoneTransform>;
   scripts: ScriptRef[];
 }
 
@@ -467,6 +469,19 @@ export interface SceneConnection {
   label: string;
 }
 
+export interface BoneTransform {
+  position: [number, number, number];
+  rotation: [number, number, number];
+  scale: [number, number, number];
+}
+
+export interface PosePreset {
+  id: string;
+  name: string;
+  nodeId: string;
+  bones: Record<string, BoneTransform>;
+}
+
 export interface SceneData {
   id: string;
   name: string;
@@ -482,6 +497,7 @@ export interface SceneData {
   transition?: SceneTransition;
   nodes: NodeData[];
   clips: AnimationClip[];
+  poses?: PosePreset[];
   settings: SceneSettings;
 }
 

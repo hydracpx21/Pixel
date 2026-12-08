@@ -33,6 +33,7 @@ import {
   type AssetSelection,
   type AudioComponent,
   type BodyComponent,
+  type BoneTransform,
   type CameraComponent,
   type EditorSelection,
   type EngineCallbacks,
@@ -50,6 +51,7 @@ import {
   type PluginCommandInfo,
   type PluginRecord,
   type PluginView,
+  type PosePreset,
   type PrimitiveKind,
   type ProjectData,
   type RenderSettings,
@@ -208,6 +210,7 @@ export class GameEngine {
   private snapEnabled = false;
   private snapStep = 0.5;
   private wireframeOverlay = false;
+  private weightPaint: { nodeId: string; boneName: string; mode: "add" | "subtract" | "normalize"; radius: number; strength: number } | null = null;
 
   private playing = false;
   private paused = false;
@@ -1054,6 +1057,20 @@ export class GameEngine {
             record.data.mesh && (record.data.mesh.modelClip = clipName);
             actions.get(clipName)?.reset().play();
           }
+        }
+        if (record.data.mesh?.autoRig && this.getModelBones(nodeId).length === 0) {
+          this.createHumanoidRig(nodeId);
+        }
+        const storedPose = record.data.bonePose;
+        if (storedPose) {
+          Object.entries(storedPose).forEach(([boneName, transform]) => {
+            const bone = this.findBone(nodeId, boneName);
+            if (!bone) return;
+            bone.position.set(...transform.position);
+            bone.rotation.set(transform.rotation[0] * DEG, transform.rotation[1] * DEG, transform.rotation[2] * DEG);
+            bone.scale.set(...transform.scale);
+          });
+          root.updateMatrixWorld(true);
         }
         this.callbacks.onSelection?.(this.getSelection());
         this.callbacks.onTree?.(this.getTree());
@@ -1909,8 +1926,13 @@ export class GameEngine {
   private bindPointerEvents(): void {
     this.canvas.addEventListener("pointerdown", (event) => {
       this.pointerDown = { x: event.clientX, y: event.clientY };
+      if (this.weightPaint && event.button === 0 && !this.playing) this.paintWeightsAt(event.clientX, event.clientY);
+    });
+    this.canvas.addEventListener("pointermove", (event) => {
+      if (this.weightPaint && (event.buttons & 1) && !this.playing) this.paintWeightsAt(event.clientX, event.clientY);
     });
     this.canvas.addEventListener("pointerup", (event) => {
+      if (this.weightPaint) return;
       if (this.playing || event.button !== 0) return;
       if (Math.hypot(event.clientX - this.pointerDown.x, event.clientY - this.pointerDown.y) > 4) return;
       if (this.transform.axis) return;
@@ -4927,6 +4949,404 @@ export class GameEngine {
       bones.push({ name: child.name || `Bone ${bones.length + 1}`, parentName: child.parent && (child.parent as THREE.Bone).isBone ? child.parent.name : null, depth });
     });
     return bones;
+  }
+
+
+  private findBone(nodeId: string, boneName: string): THREE.Bone | null {
+    const record = this.records.get(nodeId);
+    if (!record) return null;
+    let found: THREE.Bone | null = null;
+    record.object.traverse((child) => {
+      if (!found && child instanceof THREE.Bone && child.name === boneName) found = child;
+    });
+    return found;
+  }
+
+  getBoneTransform(nodeId: string, boneName: string): BoneTransform | null {
+    const bone = this.findBone(nodeId, boneName);
+    if (!bone) return null;
+    return {
+      position: [bone.position.x, bone.position.y, bone.position.z],
+      rotation: [bone.rotation.x / DEG, bone.rotation.y / DEG, bone.rotation.z / DEG],
+      scale: [bone.scale.x, bone.scale.y, bone.scale.z],
+    };
+  }
+
+  setBoneTransform(nodeId: string, boneName: string, patch: Partial<BoneTransform>): void {
+    const bone = this.findBone(nodeId, boneName);
+    if (!bone) return;
+    this.beginEdit();
+    if (patch.position) bone.position.set(...patch.position);
+    if (patch.rotation) bone.rotation.set(patch.rotation[0] * DEG, patch.rotation[1] * DEG, patch.rotation[2] * DEG);
+    if (patch.scale) bone.scale.set(...patch.scale);
+    bone.updateMatrixWorld(true);
+    const data = this.activeScene.nodes.find((node) => node.id === nodeId);
+    if (data) {
+      data.bonePose = {
+        ...(data.bonePose ?? {}),
+        [boneName]: {
+          position: [bone.position.x, bone.position.y, bone.position.z],
+          rotation: [bone.rotation.x / DEG, bone.rotation.y / DEG, bone.rotation.z / DEG],
+          scale: [bone.scale.x, bone.scale.y, bone.scale.z],
+        },
+      };
+    }
+    this.queueSave();
+  }
+
+  resetBoneTransform(nodeId: string, boneName: string): void {
+    const bone = this.findBone(nodeId, boneName);
+    if (!bone) return;
+    this.beginEdit();
+    bone.position.set(0, 0, 0);
+    bone.rotation.set(0, 0, 0);
+    bone.scale.set(1, 1, 1);
+    bone.updateMatrixWorld(true);
+    const data = this.activeScene.nodes.find((node) => node.id === nodeId);
+    if (data?.bonePose) {
+      delete data.bonePose[boneName];
+      if (Object.keys(data.bonePose).length === 0) delete data.bonePose;
+    }
+    this.queueSave();
+  }
+
+  resetModelPose(nodeId: string): void {
+    const record = this.records.get(nodeId);
+    if (!record) return;
+    this.beginEdit();
+    record.object.traverse((child) => {
+      if (child instanceof THREE.Bone) {
+        child.position.set(0, 0, 0);
+        child.rotation.set(0, 0, 0);
+        child.scale.set(1, 1, 1);
+      }
+    });
+    record.object.updateMatrixWorld(true);
+    delete record.data.bonePose;
+    this.queueSave();
+  }
+
+  addBone(nodeId: string, parentName: string | null = null): string | null {
+    const record = this.records.get(nodeId);
+    if (!record) return null;
+    const existing = new Set(this.getModelBones(nodeId).map((bone) => bone.name));
+    let index = existing.size + 1;
+    let name = `Bone ${index}`;
+    while (existing.has(name)) { index += 1; name = `Bone ${index}`; }
+    this.beginEdit();
+    const bone = new THREE.Bone();
+    bone.name = name;
+    const parent = parentName ? this.findBone(nodeId, parentName) : null;
+    if (parent) {
+      bone.position.set(0, 0.25, 0);
+      parent.add(bone);
+    } else {
+      bone.position.set(0, 1, 0);
+      record.object.add(bone);
+    }
+    record.object.updateMatrixWorld(true);
+    record.object.traverse((child) => {
+      if (!(child instanceof THREE.SkinnedMesh)) return;
+      child.skeleton.bones.push(bone);
+      child.skeleton.boneInverses.push(new THREE.Matrix4().copy(bone.matrixWorld).invert());
+    });
+    this.log(`Osso ${name} criado`, "info");
+    this.queueSave();
+    return name;
+  }
+
+  renameBone(nodeId: string, oldName: string, nextName: string): boolean {
+    const clean = nextName.trim();
+    if (!clean || clean === oldName) return false;
+    const bone = this.findBone(nodeId, oldName);
+    if (!bone) return false;
+    if (this.getModelBones(nodeId).some((item) => item.name === clean)) return false;
+    this.beginEdit();
+    bone.name = clean;
+    for (const clip of this.activeScene.clips) {
+      clip.tracks.forEach((track) => {
+        if (track.nodeId === nodeId && track.boneName === oldName) track.boneName = clean;
+      });
+    }
+    (this.activeScene.poses ?? []).forEach((pose) => {
+      if (pose.nodeId === nodeId && pose.bones[oldName]) {
+        pose.bones[clean] = pose.bones[oldName];
+        delete pose.bones[oldName];
+      }
+    });
+    this.callbacks.onClips?.(this.getClips());
+    this.queueSave();
+    return true;
+  }
+
+  deleteBone(nodeId: string, boneName: string): boolean {
+    const bone = this.findBone(nodeId, boneName);
+    if (!bone) return false;
+    this.beginEdit();
+    const parent = bone.parent;
+    for (const child of [...bone.children]) if (child instanceof THREE.Bone) parent?.add(child);
+    bone.parent?.remove(bone);
+    const record = this.records.get(nodeId);
+    record?.object.traverse((child) => {
+      if (!(child instanceof THREE.SkinnedMesh)) return;
+      const index = child.skeleton.bones.indexOf(bone);
+      if (index >= 0) {
+        child.skeleton.bones.splice(index, 1);
+        child.skeleton.boneInverses.splice(index, 1);
+      }
+    });
+    for (const clip of this.activeScene.clips) {
+      clip.tracks = clip.tracks.filter((track) => !(track.nodeId === nodeId && track.boneName === boneName));
+    }
+    (this.activeScene.poses ?? []).forEach((pose) => { delete pose.bones[boneName]; });
+    this.callbacks.onClips?.(this.getClips());
+    this.queueSave();
+    return true;
+  }
+
+  getPoses(): PosePreset[] {
+    return clone(this.activeScene.poses ?? []);
+  }
+
+  savePose(nodeId: string, name: string): string | null {
+    const record = this.records.get(nodeId);
+    if (!record) return null;
+    const bones: Record<string, BoneTransform> = {};
+    record.object.traverse((child) => {
+      if (!(child instanceof THREE.Bone) || !child.name) return;
+      bones[child.name] = {
+        position: [child.position.x, child.position.y, child.position.z],
+        rotation: [child.rotation.x / DEG, child.rotation.y / DEG, child.rotation.z / DEG],
+        scale: [child.scale.x, child.scale.y, child.scale.z],
+      };
+    });
+    if (Object.keys(bones).length === 0) return null;
+    this.beginEdit();
+    const pose: PosePreset = { id: uid(), name: name.trim() || "Pose", nodeId, bones };
+    this.activeScene.poses = [...(this.activeScene.poses ?? []), pose];
+    this.queueSave();
+    this.log(`Pose salva: ${pose.name}`, "info");
+    return pose.id;
+  }
+
+  applyPose(nodeId: string, poseId: string): boolean {
+    const pose = (this.activeScene.poses ?? []).find((item) => item.id === poseId && item.nodeId === nodeId);
+    if (!pose) return false;
+    this.beginEdit();
+    for (const [boneName, transform] of Object.entries(pose.bones)) {
+      const bone = this.findBone(nodeId, boneName);
+      if (!bone) continue;
+      bone.position.set(...transform.position);
+      bone.rotation.set(transform.rotation[0] * DEG, transform.rotation[1] * DEG, transform.rotation[2] * DEG);
+      bone.scale.set(...transform.scale);
+    }
+    this.records.get(nodeId)?.object.updateMatrixWorld(true);
+    const data = this.activeScene.nodes.find((node) => node.id === nodeId);
+    if (data) data.bonePose = clone(pose.bones);
+    this.queueSave();
+    return true;
+  }
+
+  deletePose(poseId: string): void {
+    this.beginEdit();
+    this.activeScene.poses = (this.activeScene.poses ?? []).filter((pose) => pose.id !== poseId);
+    this.queueSave();
+  }
+
+  setWeightPaint(config: { nodeId: string; boneName: string; mode: "add" | "subtract" | "normalize"; radius: number; strength: number } | null): void {
+    this.weightPaint = config;
+    this.canvas.style.cursor = config ? "crosshair" : "default";
+    if (config) this.log(`Pintura de pesos: ${config.boneName}`, "info");
+  }
+
+  getWeightPaint(): { nodeId: string; boneName: string; mode: "add" | "subtract" | "normalize"; radius: number; strength: number } | null {
+    return this.weightPaint;
+  }
+
+  getSkinInfo(nodeId: string): { meshes: number; vertices: number; bones: number } {
+    const record = this.records.get(nodeId);
+    let meshes = 0;
+    let vertices = 0;
+    let bones = 0;
+    record?.object.traverse((child) => {
+      if (!(child instanceof THREE.SkinnedMesh)) return;
+      meshes += 1;
+      vertices += child.geometry.getAttribute("position")?.count ?? 0;
+      bones = Math.max(bones, child.skeleton.bones.length);
+    });
+    return { meshes, vertices, bones };
+  }
+
+  normalizeSkinWeights(nodeId: string): number {
+    const record = this.records.get(nodeId);
+    if (!record) return 0;
+    let meshes = 0;
+    record.object.traverse((child) => {
+      if (!(child instanceof THREE.SkinnedMesh)) return;
+      const weight = child.geometry.getAttribute("skinWeight");
+      if (!(weight instanceof THREE.BufferAttribute)) return;
+      for (let index = 0; index < weight.count; index += 1) {
+        const values = [weight.getX(index), weight.getY(index), weight.getZ(index), weight.getW(index)];
+        const total = values.reduce((sum, value) => sum + value, 0);
+        const scale = total > 0.00001 ? 1 / total : 0;
+        weight.setXYZW(index, values[0] * scale, values[1] * scale, values[2] * scale, values[3] * scale);
+      }
+      weight.needsUpdate = true;
+      meshes += 1;
+    });
+    if (meshes) this.queueSave();
+    return meshes;
+  }
+
+  private paintWeightsAt(clientX: number, clientY: number): void {
+    const config = this.weightPaint;
+    if (!config || this.getWorkspace() !== "3d") return;
+    const record = this.records.get(config.nodeId);
+    if (!record) return;
+    const rect = this.canvas.getBoundingClientRect();
+    this.pointer.set(
+      ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1,
+      -((clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1,
+    );
+    this.raycaster.setFromCamera(this.pointer, this.editorCamera);
+    const hits = this.raycaster.intersectObject(record.object, true);
+    const bounds = new THREE.Box3().setFromObject(record.object);
+    const modelSize = bounds.isEmpty() ? 1 : Math.max(bounds.getSize(new THREE.Vector3()).x, bounds.getSize(new THREE.Vector3()).y, bounds.getSize(new THREE.Vector3()).z);
+    const radius = Math.max(0.001, config.radius * modelSize);
+    let painted = 0;
+    const local = new THREE.Vector3();
+    const world = new THREE.Vector3();
+    for (const hit of hits) {
+      const mesh = hit.object;
+      if (!(mesh instanceof THREE.SkinnedMesh)) continue;
+      const boneIndex = mesh.skeleton.bones.findIndex((bone) => bone.name === config.boneName);
+      if (boneIndex < 0) continue;
+      const position = mesh.geometry.getAttribute("position");
+      const skinIndex = mesh.geometry.getAttribute("skinIndex");
+      const skinWeight = mesh.geometry.getAttribute("skinWeight");
+      if (!(position instanceof THREE.BufferAttribute) || !(skinIndex instanceof THREE.BufferAttribute) || !(skinWeight instanceof THREE.BufferAttribute)) continue;
+      for (let index = 0; index < position.count; index += 1) {
+        local.fromBufferAttribute(position, index);
+        world.copy(local);
+        mesh.localToWorld(world);
+        const distance = world.distanceTo(hit.point);
+        if (distance > radius) continue;
+        const values = [skinWeight.getX(index), skinWeight.getY(index), skinWeight.getZ(index), skinWeight.getW(index)];
+        const indices = [skinIndex.getX(index), skinIndex.getY(index), skinIndex.getZ(index), skinIndex.getW(index)];
+        let slot = indices.indexOf(boneIndex);
+        if (slot < 0) slot = values.indexOf(Math.min(...values));
+        const falloff = Math.max(0, 1 - distance / Math.max(0.0001, radius));
+        const delta = config.mode === "normalize" ? 0 : config.strength * falloff * (config.mode === "subtract" ? -1 : 1);
+        values[slot] = Math.max(0, Math.min(1, values[slot] + delta));
+        if (values[slot] > 0) indices[slot] = boneIndex;
+        const total = values.reduce((sum, value) => sum + value, 0);
+        const scale = total > 0.00001 ? 1 / total : 0;
+        skinIndex.setXYZW(index, indices[0], indices[1], indices[2], indices[3]);
+        skinWeight.setXYZW(index, values[0] * scale, values[1] * scale, values[2] * scale, values[3] * scale);
+        painted += 1;
+      }
+      skinIndex.needsUpdate = true;
+      skinWeight.needsUpdate = true;
+    }
+    if (painted > 0) this.log(`${painted} vértice(s) pintado(s) em ${config.boneName}`, "info");
+  }
+
+  createHumanoidRig(nodeId: string): boolean {
+    const record = this.records.get(nodeId);
+    if (!record) return false;
+    if (this.getModelBones(nodeId).length > 0) {
+      this.log("Este modelo já possui esqueleto", "warn");
+      return false;
+    }
+    const meshes: THREE.Mesh[] = [];
+    record.object.traverse((child) => {
+      if (child instanceof THREE.Mesh && !(child instanceof THREE.SkinnedMesh) && !child.userData.outline) meshes.push(child);
+    });
+    if (meshes.length === 0) {
+      this.log("Nenhuma malha para rigar", "warn");
+      return false;
+    }
+    const box = new THREE.Box3().setFromObject(record.object);
+    if (box.isEmpty()) return false;
+    const center = box.getCenter(new THREE.Vector3());
+    const size = box.getSize(new THREE.Vector3());
+    const localPoint = (x: number, y: number, z: number) => record.object.worldToLocal(new THREE.Vector3(
+      center.x + size.x * x,
+      center.y + size.y * y,
+      center.z + size.z * z,
+    ));
+    const bones: THREE.Bone[] = [];
+    const make = (name: string, point: THREE.Vector3, parent: THREE.Bone | null) => {
+      const bone = new THREE.Bone();
+      bone.name = name;
+      bone.position.copy(point);
+      if (parent) parent.add(bone); else record.object.add(bone);
+      bones.push(bone);
+      return bone;
+    };
+    const hips = make("Hips", localPoint(0, 0.5, 0), null);
+    const spine = make("Spine", localPoint(0, 0.6, 0), hips);
+    const chest = make("Chest", localPoint(0, 0.7, 0), spine);
+    const neck = make("Neck", localPoint(0, 0.8, 0), chest);
+    const head = make("Head", localPoint(0, 0.9, 0), neck);
+    make("Jaw", localPoint(0, 0.86, 0.04), head);
+    make("Eye.L", localPoint(-0.035, 0.91, 0.055), head);
+    make("Eye.R", localPoint(0.035, 0.91, 0.055), head);
+    for (const side of [-1, 1] as const) {
+      const suffix = side < 0 ? "L" : "R";
+      const shoulder = make(`Shoulder.${suffix}`, localPoint(side * 0.16, 0.77, 0), chest);
+      const upperArm = make(`UpperArm.${suffix}`, localPoint(side * 0.28, 0.73, 0), shoulder);
+      const lowerArm = make(`LowerArm.${suffix}`, localPoint(side * 0.39, 0.63, 0), upperArm);
+      const hand = make(`Hand.${suffix}`, localPoint(side * 0.47, 0.54, 0), lowerArm);
+      ["Thumb", "Index", "Middle", "Ring", "Pinky"].forEach((finger, index) => {
+        make(`${finger}.${suffix}`, localPoint(side * (0.49 + index * 0.012), 0.53, -0.02 + index * 0.01), hand);
+      });
+      const thigh = make(`Thigh.${suffix}`, localPoint(side * 0.11, 0.42, 0), hips);
+      const shin = make(`Shin.${suffix}`, localPoint(side * 0.11, 0.23, 0), thigh);
+      make(`Foot.${suffix}`, localPoint(side * 0.11, 0.05, 0.08), shin);
+    }
+    record.object.updateMatrixWorld(true);
+    const skeleton = new THREE.Skeleton(bones);
+    const bindMatrix = new THREE.Matrix4().copy(record.object.matrixWorld).invert();
+    for (const mesh of meshes) {
+      mesh.updateMatrixWorld(true);
+      const geometry = mesh.geometry.clone();
+      const position = geometry.getAttribute("position");
+      const skinIndex = new THREE.Uint16BufferAttribute(new Uint16Array(position.count * 4), 4);
+      const skinWeight = new THREE.Float32BufferAttribute(new Float32Array(position.count * 4), 4);
+      const point = new THREE.Vector3();
+      for (let index = 0; index < position.count; index += 1) {
+        point.fromBufferAttribute(position, index);
+        mesh.localToWorld(point);
+        let nearest = 0;
+        let nearestDistance = Infinity;
+        bones.forEach((bone, boneIndex) => {
+          const distance = point.distanceTo(bone.getWorldPosition(new THREE.Vector3()));
+          if (distance < nearestDistance) { nearestDistance = distance; nearest = boneIndex; }
+        });
+        skinIndex.setXYZW(index, nearest, 0, 0, 0);
+        skinWeight.setXYZW(index, 1, 0, 0, 0);
+      }
+      geometry.setAttribute("skinIndex", skinIndex);
+      geometry.setAttribute("skinWeight", skinWeight);
+      const skinned = new THREE.SkinnedMesh(geometry, mesh.material);
+      skinned.name = mesh.name;
+      skinned.position.copy(mesh.position);
+      skinned.quaternion.copy(mesh.quaternion);
+      skinned.scale.copy(mesh.scale);
+      skinned.castShadow = mesh.castShadow;
+      skinned.receiveShadow = mesh.receiveShadow;
+      skinned.frustumCulled = false;
+      const meshBind = new THREE.Matrix4().copy(bindMatrix).multiply(mesh.matrixWorld);
+      skinned.bind(skeleton, meshBind);
+      mesh.parent?.add(skinned);
+      mesh.parent?.remove(mesh);
+    }
+    record.data.mesh && (record.data.mesh.autoRig = true);
+    this.log(`Rig humanoide criado com ${bones.length} ossos`, "info");
+    this.callbacks.onSelection?.(this.getSelection());
+    this.queueSave();
+    return true;
   }
 
   removeKeyframe(clipId: string, trackId: string, keyId: string): void {
