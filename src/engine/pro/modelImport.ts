@@ -9,14 +9,34 @@ import { STLLoader } from "three/examples/jsm/loaders/STLLoader.js";
 import type { ModelAssetStats } from "./types";
 
 export const MODEL_EXTENSIONS = ["fbx", "obj", "dae", "gltf", "glb", "stl"] as const;
-const MODEL_TARGET_SIZE = 2.5;
+const MODEL_MAX_SIZE = 16;
 
-export function modelAutoScale(dimensions?: [number, number, number] | null): number {
-  const max = Math.max(...(dimensions ?? []));
+interface ModelScaleOptions {
+  format?: string;
+  fbxUnitScaleFactor?: number;
+}
+
+export function modelAutoScale(
+  dimensions?: [number, number, number] | null,
+  options: ModelScaleOptions = {},
+): number {
+  const [x = 0, y = 0, z = 0] = dimensions ?? [];
+  const max = Math.max(x, y, z);
   if (!Number.isFinite(max) || max <= 0) return 1;
-  if (max > 3) return MODEL_TARGET_SIZE / max;
-  if (max < 0.3) return 1 / max;
-  return 1;
+  const format = options.format?.toLowerCase();
+  let unitScale = 1;
+  if (format === "fbx" && Number.isFinite(options.fbxUnitScaleFactor) && (options.fbxUnitScaleFactor ?? 0) > 0) {
+    unitScale = (options.fbxUnitScaleFactor as number) / 100;
+  } else if (format !== "dae" && format !== "glb" && format !== "gltf") {
+    // OBJ/STL e arquivos antigos não carregam unidade: converte apenas quando
+    // a proporção e o tamanho indicam claramente centímetros/milímetros.
+    const tall = y >= Math.max(x, z) * 0.5;
+    if (max > 2000) unitScale = 0.001;
+    else if (max > 50 && tall) unitScale = 0.01;
+  }
+  const realSize = max * unitScale;
+  if (realSize > MODEL_MAX_SIZE) return MODEL_MAX_SIZE / max;
+  return unitScale;
 }
 
 export interface PreparedModel {
@@ -305,7 +325,11 @@ export async function prepareModelFiles(files: File[]): Promise<PreparedModel> {
     const box = new THREE.Box3().setFromObject(parsed.scene, true);
     const size = box.isEmpty() ? new THREE.Vector3() : box.getSize(new THREE.Vector3());
     const center = box.isEmpty() ? new THREE.Vector3() : box.getCenter(new THREE.Vector3());
-    const autoScale = modelAutoScale([size.x, size.y, size.z]);
+    const fbxUnitScaleFactor = parsed.scene.userData.unitScaleFactor;
+    const autoScale = modelAutoScale([size.x, size.y, size.z], {
+      format: extensionOf(entry.name),
+      fbxUnitScaleFactor: typeof fbxUnitScaleFactor === "number" ? fbxUnitScaleFactor : undefined,
+    });
     if (autoScale !== 1) {
       parsed.scene.scale.multiplyScalar(autoScale);
       parsed.scene.updateMatrixWorld(true);

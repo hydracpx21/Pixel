@@ -189,7 +189,7 @@ export function ModelImportDialog({ files, onCancel, onConfirm }: ModelImportDia
                   <div><span>Altura Y</span><strong>{formatDimension(prepared.dimensions[1])}</strong></div>
                   <div><span>Profundidade Z</span><strong>{formatDimension(prepared.dimensions[2])}</strong></div>
                 </div>
-                <p className="model-import__note">Modelos muito grandes ou muito pequenos são ajustados automaticamente para caber no palco. Use a escala do nó para refinar.</p>
+                <p className="model-import__note">A escala real é preservada. Arquivos em centímetros ou milímetros são convertidos automaticamente; modelos maiores que o palco são limitados para caber no editor.</p>
               </section>
 
               <section>

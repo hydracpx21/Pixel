@@ -993,7 +993,7 @@ export class GameEngine {
         const record = this.records.get(nodeId);
         if (!record || record.object !== target) return;
         const root = gltf.scene;
-        const autoScale = modelAutoScale(asset.dimensions);
+        const autoScale = modelAutoScale(asset.dimensions, { format: asset.format });
         const holder = new THREE.Group();
         holder.name = root.name || "Model";
         if (autoScale !== 1) holder.scale.setScalar(autoScale);
@@ -2261,7 +2261,7 @@ export class GameEngine {
     new GLTFLoader().load(
       asset.dataUrl,
       (gltf) => {
-        const autoScale = modelAutoScale(asset.dimensions);
+        const autoScale = modelAutoScale(asset.dimensions, { format: asset.format });
         gltf.scene.traverse((child) => {
           if (child instanceof THREE.Mesh) {
             child.castShadow = true;
