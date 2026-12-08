@@ -269,6 +269,40 @@ export interface MaterialAsset {
   flatShading: boolean;
   textureId: string | null;
   shaderId: string | null;
+  normalTextureId?: string | null;
+  roughnessTextureId?: string | null;
+  metalnessTextureId?: string | null;
+  aoTextureId?: string | null;
+  emissiveTextureId?: string | null;
+  opacityTextureId?: string | null;
+  textureScaleX?: number;
+  textureScaleY?: number;
+  textureOffsetX?: number;
+  textureOffsetY?: number;
+  normalScale?: number;
+  aoIntensity?: number;
+  alphaTest?: number;
+  depthWrite?: boolean;
+  outlineColor?: string;
+  outlineWidth?: number;
+  outlineOpacity?: number;
+  clearcoat?: number;
+  clearcoatRoughness?: number;
+  sheen?: number;
+  sheenColor?: string;
+  sheenRoughness?: number;
+  transmission?: number;
+  thickness?: number;
+  ior?: number;
+  attenuationColor?: string;
+  attenuationDistance?: number;
+  specularIntensity?: number;
+  specularColor?: string;
+  envMapIntensity?: number;
+  toonSteps?: number;
+  toonRimColor?: string;
+  toonRimStrength?: number;
+  toonSpecularStrength?: number;
 }
 
 export type ShaderUniformType = "float" | "color" | "texture";
@@ -404,14 +438,77 @@ export interface SceneSettings {
   weather: WeatherSettings;
 }
 
+export type SceneLoadMode = "single" | "additive";
+export type SceneTransitionType = "none" | "fade" | "black";
+export type SceneConnectionKind = "load" | "unload" | "transition" | "dependency";
+
+export interface SceneTransition {
+  type: SceneTransitionType;
+  duration: number;
+  color: string;
+}
+
+export interface SceneConnection {
+  id: string;
+  fromSceneId: string;
+  toSceneId: string;
+  kind: SceneConnectionKind;
+  label: string;
+}
+
 export interface SceneData {
   id: string;
   name: string;
   workspace: Workspace;
   folderId?: string | null;
+  description?: string;
+  tags?: string[];
+  loadMode?: SceneLoadMode;
+  loadOnStart?: boolean;
+  order?: number;
+  dependencies?: string[];
+  connections?: SceneConnection[];
+  transition?: SceneTransition;
   nodes: NodeData[];
   clips: AnimationClip[];
   settings: SceneSettings;
+}
+
+export interface SceneManagerIssue {
+  level: "error" | "warn";
+  sceneId: string;
+  message: string;
+}
+
+export interface LoadedSceneInstance {
+  id: string;
+  sceneId: string;
+  name: string;
+  workspace: Workspace;
+}
+
+export interface PluginRecord {
+  id: string;
+  name: string;
+  version: string;
+  author: string;
+  description: string;
+  apiVersion: string;
+  enabled: boolean;
+  source: string;
+  installedAt: number;
+}
+
+export interface PluginCommandInfo {
+  id: string;
+  label: string;
+  description: string;
+}
+
+export interface PluginView extends PluginRecord {
+  active: boolean;
+  error: string | null;
+  commands: PluginCommandInfo[];
 }
 
 export interface RenderSettings {
@@ -425,8 +522,10 @@ export interface ProjectData {
   version: 1;
   name: string;
   activeSceneId: string;
+  mainSceneId: string;
   scenes: SceneData[];
   assets: AssetCollection;
+  plugins: PluginRecord[];
   render: RenderSettings;
 }
 
@@ -656,6 +755,46 @@ export const DEFAULT_MATERIAL: Omit<MaterialAsset, "id" | "name"> = {
   flatShading: false,
   textureId: null,
   shaderId: null,
+  normalTextureId: null,
+  roughnessTextureId: null,
+  metalnessTextureId: null,
+  aoTextureId: null,
+  emissiveTextureId: null,
+  opacityTextureId: null,
+  textureScaleX: 1,
+  textureScaleY: 1,
+  textureOffsetX: 0,
+  textureOffsetY: 0,
+  normalScale: 1,
+  aoIntensity: 1,
+  alphaTest: 0,
+  depthWrite: true,
+  outlineColor: "#090b10",
+  outlineWidth: 0.035,
+  outlineOpacity: 0.9,
+  clearcoat: 0,
+  clearcoatRoughness: 0.2,
+  sheen: 0,
+  sheenColor: "#ffffff",
+  sheenRoughness: 0.5,
+  transmission: 0,
+  thickness: 0.5,
+  ior: 1.5,
+  attenuationColor: "#ffffff",
+  attenuationDistance: 10,
+  specularIntensity: 1,
+  specularColor: "#ffffff",
+  envMapIntensity: 1,
+  toonSteps: 4,
+  toonRimColor: "#ffffff",
+  toonRimStrength: 0.18,
+  toonSpecularStrength: 0.12,
+};
+
+export const DEFAULT_SCENE_TRANSITION: SceneTransition = {
+  type: "fade",
+  duration: 0.35,
+  color: "#05070c",
 };
 
 export const DEFAULT_SHADER_VERTEX = `varying vec2 vUv;

@@ -10,7 +10,7 @@ import { PhysicsSystem } from "./PhysicsSystem";
 import { generateTexture, type GeneratorKind } from "./textures";
 import { createUIComponent, UI_RESOURCES } from "./uiResources";
 import { createEmptyScene } from "./defaultProject";
-import { downloadProject, readProjectFile, saveProjectData } from "./persist";
+import { downloadProject, readFileAsText, readProjectFile, saveProjectData } from "./persist";
 import {
   clone,
   DEFAULT_BODY,
@@ -18,6 +18,7 @@ import {
   DEFAULT_LIGHT,
   DEFAULT_MATERIAL,
   DEFAULT_PARTICLES,
+  DEFAULT_SCENE_TRANSITION,
   DEFAULT_SHADER_FRAGMENT,
   DEFAULT_SHADER_VERTEX,
   DEFAULT_SPRITE,
@@ -37,6 +38,7 @@ import {
   type Keyframe as AnimKeyframe,
   type LightComponent,
   type LightKind,
+  type LoadedSceneInstance,
   type LogEntry,
   type MaterialAsset,
   type MeshComponent,
@@ -44,11 +46,18 @@ import {
   type NodeType,
   type ParticleComponent,
   type PhysicsInfo,
+  type PluginCommandInfo,
+  type PluginRecord,
+  type PluginView,
   type PrimitiveKind,
   type ProjectData,
   type RenderSettings,
+  type SceneConnection,
+  type SceneConnectionKind,
   type SceneData,
+  type SceneManagerIssue,
   type SceneSettings,
+  type SceneTransition,
   type ScriptApi,
   type ScriptAsset,
   type ShaderAsset,
@@ -89,6 +98,63 @@ interface ParticleState {
   life: Float32Array;
   count: number;
   source: ParticleComponent;
+}
+
+interface PluginCommandRuntime {
+  label: string;
+  description: string;
+  handler: (api: PluginApi) => void;
+}
+
+interface PluginModule {
+  onLoad?: (api: PluginApi) => void;
+  onUnload?: (api: PluginApi) => void;
+  onUpdate?: (api: PluginApi, delta: number) => void;
+  [key: string]: unknown;
+}
+
+interface PluginApi {
+  log: (message: string, level?: "info" | "warn" | "error") => void;
+  notify: (message: string) => void;
+  scene: {
+    active: () => { id: string; name: string; workspace: Workspace } | null;
+    list: () => Array<{ id: string; name: string; workspace: Workspace; main: boolean }>;
+    create: (workspace: Workspace, name?: string) => string;
+    setActive: (id: string) => void;
+    load: (id: string) => string | null;
+    unload: (instanceId: string) => boolean;
+    transition: (id: string) => Promise<boolean>;
+    main: (id: string) => boolean;
+    findNode: (name: string) => NodeData | null;
+    nodes: () => NodeData[];
+    addPrimitive: (primitive: PrimitiveKind) => string;
+    addLight: (kind?: LightKind) => string;
+    addCamera: () => string;
+    removeNode: (id: string) => boolean;
+    selectNode: (id: string | null) => void;
+    setMaterial: (nodeId: string, materialId: string | null) => void;
+    updateTransform: (id: string, patch: Partial<NodeData["transform"]>) => void;
+  };
+  material: {
+    list: () => Array<{ id: string; name: string; kind: string }>;
+    create: (name?: string) => string;
+    update: (id: string, patch: Partial<MaterialAsset>) => void;
+    apply: (nodeId: string, materialId: string | null) => void;
+  };
+  commands: {
+    register: (label: string, handler: (api: PluginApi) => void, description?: string) => string;
+  };
+  on: (event: string, handler: (...args: unknown[]) => void) => () => void;
+  readonly time: number;
+  readonly delta: number;
+}
+
+interface PluginRuntime {
+  api: PluginApi;
+  module: PluginModule;
+  commands: Map<string, PluginCommandRuntime>;
+  handlers: Map<string, Set<(...args: unknown[]) => void>>;
+  error: string | null;
 }
 
 interface TextureEntry {
@@ -151,7 +217,13 @@ export class GameEngine {
   private shaderMaterials = new Set<THREE.ShaderMaterial>();
   private textureCache = new Map<string, TextureEntry>();
   private geometryCache = new Map<string, THREE.BufferGeometry>();
-  private toonGradient: THREE.DataTexture;
+  private toonGradients = new Map<number, THREE.DataTexture>();
+  private loadedSceneInstances = new Map<string, { id: string; sceneId: string; name: string; workspace: Workspace; group: THREE.Group; nodeIds: string[] }>();
+  private autoLoadedSceneIds = new Set<string>();
+  private pluginRuntimes = new Map<string, PluginRuntime>();
+  private pluginDelta = 0;
+  private transitionOverlay: HTMLDivElement | null = null;
+  private transitionToken = 0;
 
   private history: Array<{ nodes: NodeData[]; clips: AnimationClip[]; assets: AssetCollection }> = [];
   private redoStack: Array<{ nodes: NodeData[]; clips: AnimationClip[]; assets: AssetCollection }> = [];
@@ -245,8 +317,6 @@ export class GameEngine {
     this.transform.addEventListener("objectChange", () => this.syncSelectedTransform());
     this.transform.addEventListener("mouseUp", () => this.queueSave());
 
-    this.toonGradient = this.createGradientMap();
-
     this.grid3D = new InfiniteGrid();
     this.scene3D.add(this.grid3D.mesh);
 
@@ -272,6 +342,7 @@ export class GameEngine {
     this.resizeObserver.observe(canvas.parentElement ?? canvas);
 
     this.setActiveScene(this.activeSceneId, true);
+    this.activateEnabledPlugins();
     this.bindPointerEvents();
     this.resize();
     this.startLoop();
@@ -282,22 +353,48 @@ export class GameEngine {
 
   private normalizeProject(): void {
     if (!Array.isArray(this.project.assets.folders)) this.project.assets.folders = [];
-    for (const scene of this.project.scenes) {
+    if (!Array.isArray(this.project.plugins)) this.project.plugins = [];
+    if (!this.project.mainSceneId || !this.project.scenes.some((scene) => scene.id === this.project.mainSceneId)) {
+      this.project.mainSceneId = this.project.activeSceneId || this.project.scenes[0]?.id || "";
+    }
+    this.project.scenes.forEach((scene, index) => {
       if (scene.folderId === undefined) scene.folderId = null;
+      if (scene.description === undefined) scene.description = "";
+      if (!Array.isArray(scene.tags)) scene.tags = [];
+      if (scene.loadMode !== "additive") scene.loadMode = "single";
+      if (scene.loadOnStart === undefined) scene.loadOnStart = false;
+      if (scene.order === undefined) scene.order = index;
+      if (!Array.isArray(scene.dependencies)) scene.dependencies = [];
+      if (!Array.isArray(scene.connections)) scene.connections = [];
+      if (!scene.transition) scene.transition = { ...DEFAULT_SCENE_TRANSITION };
       for (const clip of scene.clips) {
         if (clip.folderId === undefined) clip.folderId = null;
         if (!clip.fps) clip.fps = 24;
       }
+    });
+    for (const material of this.project.assets.materials) {
+      for (const [key, value] of Object.entries(DEFAULT_MATERIAL)) {
+        if ((material as unknown as Record<string, unknown>)[key] === undefined) {
+          (material as unknown as Record<string, unknown>)[key] = clone(value);
+        }
+      }
     }
   }
 
-  private createGradientMap(): THREE.DataTexture {
-    const data = new Uint8Array([72, 150, 215, 255]);
-    const texture = new THREE.DataTexture(data, 4, 1, THREE.RedFormat);
+  private createGradientMap(steps = 4): THREE.DataTexture {
+    const count = Math.max(2, Math.min(8, Math.round(steps)));
+    const cached = this.toonGradients.get(count);
+    if (cached) return cached;
+    const data = new Uint8Array(count);
+    for (let i = 0; i < count; i += 1) {
+      data[i] = Math.round(255 * Math.pow(i / (count - 1), 0.82));
+    }
+    const texture = new THREE.DataTexture(data, count, 1, THREE.RedFormat);
     texture.minFilter = THREE.NearestFilter;
     texture.magFilter = THREE.NearestFilter;
     texture.generateMipmaps = false;
     texture.needsUpdate = true;
+    this.toonGradients.set(count, texture);
     return texture;
   }
 
@@ -389,6 +486,7 @@ export class GameEngine {
       this.log(`Cena ativa: ${scene.name}`, "info");
       this.queueSave();
     }
+    this.emitPluginEvent("sceneChanged", scene.id);
   }
 
   private buildScene(): void {
@@ -509,15 +607,22 @@ export class GameEngine {
     mesh.castShadow = component.castShadow;
     mesh.receiveShadow = component.receiveShadow;
     if (component.primitive !== "plane" && !material.transparent && !(material instanceof THREE.ShaderMaterial)) {
-      this.addOutline(mesh, geometry);
+      this.addOutline(mesh, geometry, this.getMaterialAsset(component.materialId));
     }
     return mesh;
   }
 
-  private addOutline(mesh: THREE.Mesh, geometry: THREE.BufferGeometry): void {
-    const material = new THREE.MeshBasicMaterial({ color: 0x090b10, side: THREE.BackSide });
+  private addOutline(mesh: THREE.Mesh, geometry: THREE.BufferGeometry, asset: MaterialAsset | null): void {
+    const width = asset?.outlineWidth ?? 0.035;
+    if (width <= 0) return;
+    const material = new THREE.MeshBasicMaterial({
+      color: asset?.outlineColor ?? "#090b10",
+      side: THREE.BackSide,
+      transparent: (asset?.outlineOpacity ?? 0.9) < 1,
+      opacity: asset?.outlineOpacity ?? 0.9,
+    });
     const outline = new THREE.Mesh(geometry, material);
-    outline.scale.setScalar(1.035);
+    outline.scale.setScalar(1 + Math.max(0, width));
     outline.castShadow = false;
     outline.receiveShadow = false;
     outline.userData.outline = true;
@@ -707,7 +812,7 @@ export class GameEngine {
       fallback.userData.materialId = id;
       return fallback;
     }
-    const texture = asset.textureId ? this.getTexture(asset.textureId) : null;
+    const texture = this.getMaterialTexture(asset, asset.textureId, "srgb");
     const side =
       asset.side === "double" || doubleSide
         ? THREE.DoubleSide
@@ -722,6 +827,8 @@ export class GameEngine {
       side,
       map: texture,
       flatShading: asset.flatShading,
+      alphaTest: asset.alphaTest ?? 0,
+      depthWrite: asset.depthWrite ?? true,
     };
 
     let material: THREE.Material;
@@ -731,17 +838,70 @@ export class GameEngine {
     } else if (asset.kind === "unlit") {
       material = new THREE.MeshBasicMaterial(common);
     } else if (asset.kind === "toon") {
-      material = new THREE.MeshToonMaterial({ ...common, gradientMap: this.toonGradient });
+      const toon = new THREE.MeshToonMaterial({
+        ...common,
+        gradientMap: this.createGradientMap(asset.toonSteps ?? 4),
+        emissive: new THREE.Color(asset.emissive),
+        emissiveIntensity: asset.emissiveIntensity,
+        normalMap: this.getMaterialTexture(asset, asset.normalTextureId, "linear"),
+        normalScale: new THREE.Vector2(asset.normalScale ?? 1, asset.normalScale ?? 1),
+        aoMap: this.getMaterialTexture(asset, asset.aoTextureId, "linear"),
+        aoMapIntensity: asset.aoIntensity ?? 1,
+        emissiveMap: this.getMaterialTexture(asset, asset.emissiveTextureId, "srgb"),
+        alphaMap: this.getMaterialTexture(asset, asset.opacityTextureId, "linear"),
+      });
+      const rimColor = new THREE.Color(asset.toonRimColor ?? "#ffffff");
+      const rimStrength = asset.toonRimStrength ?? 0;
+      const specularStrength = asset.toonSpecularStrength ?? 0;
+      toon.onBeforeCompile = (shader) => {
+        shader.uniforms.uRimColor = { value: rimColor };
+        shader.uniforms.uRimStrength = { value: rimStrength };
+        shader.uniforms.uToonSpecularStrength = { value: specularStrength };
+        shader.fragmentShader = `uniform vec3 uRimColor;\nuniform float uRimStrength;\nuniform float uToonSpecularStrength;\n${shader.fragmentShader}`;
+        shader.fragmentShader = shader.fragmentShader.replace(
+          "#include <opaque_fragment>",
+          `float rimFacing = 1.0 - clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0);
+           outgoingLight += uRimColor * pow(rimFacing, 2.2) * uRimStrength;
+           outgoingLight += uRimColor * pow(rimFacing, 8.0) * uToonSpecularStrength;
+           #include <opaque_fragment>`,
+        );
+      };
+      toon.customProgramCacheKey = () => `toon-${asset.toonSteps ?? 4}-${rimStrength}-${specularStrength}`;
+      material = toon;
     } else {
-      material = new THREE.MeshStandardMaterial({
+      const physical = new THREE.MeshPhysicalMaterial({
         ...common,
         metalness: asset.metalness,
         roughness: asset.roughness,
         emissive: new THREE.Color(asset.emissive),
         emissiveIntensity: asset.emissiveIntensity,
+        normalMap: this.getMaterialTexture(asset, asset.normalTextureId, "linear"),
+        normalScale: new THREE.Vector2(asset.normalScale ?? 1, asset.normalScale ?? 1),
+        roughnessMap: this.getMaterialTexture(asset, asset.roughnessTextureId, "linear"),
+        metalnessMap: this.getMaterialTexture(asset, asset.metalnessTextureId, "linear"),
+        aoMap: this.getMaterialTexture(asset, asset.aoTextureId, "linear"),
+        aoMapIntensity: asset.aoIntensity ?? 1,
+        emissiveMap: this.getMaterialTexture(asset, asset.emissiveTextureId, "srgb"),
+        alphaMap: this.getMaterialTexture(asset, asset.opacityTextureId, "linear"),
+        clearcoat: asset.clearcoat ?? 0,
+        clearcoatRoughness: asset.clearcoatRoughness ?? 0.2,
+        sheen: asset.sheen ?? 0,
+        sheenColor: new THREE.Color(asset.sheenColor ?? "#ffffff"),
+        sheenRoughness: asset.sheenRoughness ?? 0.5,
+        transmission: asset.transmission ?? 0,
+        thickness: asset.thickness ?? 0.5,
+        ior: asset.ior ?? 1.5,
+        attenuationColor: new THREE.Color(asset.attenuationColor ?? "#ffffff"),
+        attenuationDistance: asset.attenuationDistance ?? 10,
+        specularIntensity: asset.specularIntensity ?? 1,
+        specularColor: new THREE.Color(asset.specularColor ?? "#ffffff"),
+        envMapIntensity: asset.envMapIntensity ?? 1,
       });
+      physical.userData.pbr = true;
+      material = physical;
     }
     material.userData.materialId = asset.id;
+    material.userData.outlineWidth = asset.outlineWidth ?? 0;
     return material;
   }
 
@@ -767,11 +927,12 @@ export class GameEngine {
     return material;
   }
 
-  private getTexture(id: string): THREE.Texture | null {
+  private getTexture(id: string, colorSpace: "srgb" | "linear" = "srgb"): THREE.Texture | null {
     const asset = this.project.assets.textures.find((item) => item.id === id);
     if (!asset) return null;
-    const signature = `${asset.dataUrl.length}:${asset.wrap}:${asset.filter}:${asset.repeatX}:${asset.repeatY}`;
-    const cached = this.textureCache.get(id);
+    const cacheKey = `${id}:${colorSpace}`;
+    const signature = `${asset.dataUrl.length}:${asset.wrap}:${asset.filter}:${asset.repeatX}:${asset.repeatY}:${colorSpace}`;
+    const cached = this.textureCache.get(cacheKey);
     if (cached && cached.signature === signature) return cached.texture;
     if (cached) cached.texture.dispose();
     const texture = new THREE.TextureLoader().load(
@@ -780,7 +941,7 @@ export class GameEngine {
       undefined,
       () => this.log(`Falha ao carregar textura ${asset.name}`, "error"),
     );
-    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.colorSpace = colorSpace === "srgb" ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     texture.wrapS =
       asset.wrap === "repeat"
         ? THREE.RepeatWrapping
@@ -791,7 +952,24 @@ export class GameEngine {
     texture.repeat.set(asset.repeatX, asset.repeatY);
     texture.magFilter = asset.filter === "nearest" ? THREE.NearestFilter : THREE.LinearFilter;
     texture.minFilter = asset.filter === "nearest" ? THREE.NearestFilter : THREE.LinearMipmapLinearFilter;
-    this.textureCache.set(id, { texture, signature });
+    texture.channel = 0;
+    this.textureCache.set(cacheKey, { texture, signature });
+    return texture;
+  }
+
+  private getMaterialTexture(asset: MaterialAsset, id: string | null | undefined, colorSpace: "srgb" | "linear"): THREE.Texture | null {
+    if (!id) return null;
+    const base = this.getTexture(id, colorSpace);
+    if (!base) return null;
+    const scaleX = asset.textureScaleX ?? 1;
+    const scaleY = asset.textureScaleY ?? 1;
+    const offsetX = asset.textureOffsetX ?? 0;
+    const offsetY = asset.textureOffsetY ?? 0;
+    if (scaleX === 1 && scaleY === 1 && offsetX === 0 && offsetY === 0) return base;
+    const texture = base.clone();
+    texture.repeat.set(base.repeat.x * scaleX, base.repeat.y * scaleY);
+    texture.offset.set(base.offset.x + offsetX, base.offset.y + offsetY);
+    texture.needsUpdate = true;
     return texture;
   }
 
@@ -946,6 +1124,7 @@ export class GameEngine {
         this.updateScripts(delta);
         this.physics?.step(delta);
         this.updateParticles(delta);
+        this.updatePlugins(delta);
       } else if (this.previewClipId && this.previewPlaying) {
         const clip = this.activeScene.clips.find((item) => item.id === this.previewClipId);
         if (clip) {
@@ -1371,7 +1550,10 @@ export class GameEngine {
       if (helper) record.helper = helper;
       if (this.tool !== "select" && !this.playing) this.transform.attach(record.object);
     }
-    if (emit) this.callbacks.onSelection?.(this.getSelection());
+    if (emit) {
+      this.callbacks.onSelection?.(this.getSelection());
+      this.emitPluginEvent("selectionChanged", this.getSelection());
+    }
   }
 
   selectAsset(assetKind: AssetKind, assetId: string): void {
@@ -1655,8 +1837,9 @@ export class GameEngine {
     this.setActiveScene(id);
   }
 
-  createScene(workspace: Workspace = this.getWorkspace(), name?: string): void {
+  createScene(workspace: Workspace = this.getWorkspace(), name?: string): string {
     const scene = createEmptyScene(workspace, name);
+    scene.order = this.project.scenes.length;
     this.project.scenes.push(scene);
     this.setActiveScene(scene.id);
     this.queueSave();
@@ -1664,6 +1847,7 @@ export class GameEngine {
     this.callbacks.onTree?.(this.getTree());
     this.callbacks.onClips?.(clone(scene.clips));
     this.callbacks.onSceneSettings?.(clone(scene.settings));
+    return scene.id;
   }
 
   renameScene(id: string, name: string): void {
@@ -1700,6 +1884,9 @@ export class GameEngine {
         keys: track.keys.map((key) => ({ ...key, id: uid() })),
       })),
     }));
+    scene.order = this.project.scenes.length;
+    scene.dependencies = (source.dependencies ?? []).filter((dependencyId) => dependencyId !== source.id);
+    scene.connections = (source.connections ?? []).map((connection) => ({ ...connection, id: uid(), fromSceneId: scene.id }));
     this.project.scenes.push(scene);
     this.setActiveScene(scene.id);
     this.queueSave();
@@ -1714,9 +1901,11 @@ export class GameEngine {
     }
     const index = this.project.scenes.findIndex((item) => item.id === id);
     if (index < 0) return false;
+    this.unloadScenesOf(id);
     const [removed] = this.project.scenes.splice(index, 1);
+    const next = this.project.scenes[Math.max(0, index - 1)] ?? this.project.scenes[0];
+    if (this.project.mainSceneId === removed.id && next) this.project.mainSceneId = next.id;
     if (removed.id === this.activeSceneId) {
-      const next = this.project.scenes[Math.max(0, index - 1)] ?? this.project.scenes[0];
       this.setActiveScene(next.id);
     } else {
       this.queueSave();
@@ -1745,6 +1934,700 @@ export class GameEngine {
     this.callbacks.onSceneSettings?.(clone(scene.settings));
   }
 
+  // ------------------------------------------------------------- scene manager
+
+  getMainSceneId(): string {
+    return this.project.mainSceneId;
+  }
+
+  playFromMainScene(): void {
+    const id = this.project.mainSceneId;
+    if (id && id !== this.activeSceneId) this.setScene(id);
+    this.play();
+  }
+
+  setMainScene(id: string): boolean {
+    if (!this.project.scenes.some((scene) => scene.id === id)) return false;
+    this.project.mainSceneId = id;
+    this.emitPluginEvent("sceneChanged", id);
+    this.queueSave();
+    this.log(`Cena principal: ${this.project.scenes.find((scene) => scene.id === id)?.name}`, "info");
+    return true;
+  }
+
+  updateSceneManager(id: string, patch: Partial<Pick<SceneData, "description" | "tags" | "loadMode" | "loadOnStart" | "order" | "transition">>): void {
+    const scene = this.project.scenes.find((item) => item.id === id);
+    if (!scene) return;
+    if (patch.description !== undefined) scene.description = patch.description;
+    if (patch.tags !== undefined) scene.tags = patch.tags.map((tag) => tag.trim()).filter(Boolean);
+    if (patch.loadMode !== undefined) scene.loadMode = patch.loadMode;
+    if (patch.loadOnStart !== undefined) scene.loadOnStart = patch.loadOnStart;
+    if (patch.order !== undefined) scene.order = patch.order;
+    if (patch.transition !== undefined) scene.transition = { ...patch.transition };
+    if (id === this.activeSceneId) this.callbacks.onTree?.(this.getTree());
+    this.emitPluginEvent("sceneChanged", scene.id);
+    this.queueSave();
+  }
+
+  reorderScenes(ids: string[]): void {
+    const order = new Map(ids.map((id, index) => [id, index]));
+    this.project.scenes.sort((a, b) => (order.get(a.id) ?? a.order ?? 0) - (order.get(b.id) ?? b.order ?? 0));
+    this.project.scenes.forEach((scene, index) => { scene.order = index; });
+    this.queueSave();
+  }
+
+  addSceneDependency(sceneId: string, dependencyId: string): boolean {
+    const scene = this.project.scenes.find((item) => item.id === sceneId);
+    const dependency = this.project.scenes.find((item) => item.id === dependencyId);
+    if (!scene || !dependency || scene.id === dependency.id) return false;
+    if (this.wouldCreateSceneCycle(sceneId, dependencyId)) {
+      this.log("Dependência recusada: criaria um ciclo entre cenas", "warn");
+      return false;
+    }
+    if (!scene.dependencies) scene.dependencies = [];
+    if (scene.dependencies.includes(dependencyId)) return false;
+    scene.dependencies.push(dependencyId);
+    this.emitPluginEvent("sceneChanged", scene.id);
+    this.queueSave();
+    return true;
+  }
+
+  removeSceneDependency(sceneId: string, dependencyId: string): void {
+    const scene = this.project.scenes.find((item) => item.id === sceneId);
+    if (!scene?.dependencies) return;
+    scene.dependencies = scene.dependencies.filter((id) => id !== dependencyId);
+    this.emitPluginEvent("sceneChanged", scene.id);
+    this.queueSave();
+  }
+
+  private wouldCreateSceneCycle(sceneId: string, dependencyId: string): boolean {
+    const visit = (id: string, seen: Set<string>): boolean => {
+      if (id === sceneId) return true;
+      if (seen.has(id)) return false;
+      seen.add(id);
+      const scene = this.project.scenes.find((item) => item.id === id);
+      return Boolean(scene?.dependencies?.some((next) => visit(next, seen)));
+    };
+    return visit(dependencyId, new Set());
+  }
+
+  addSceneConnection(fromSceneId: string, toSceneId: string, kind: SceneConnectionKind = "load", label = ""): SceneConnection | null {
+    const from = this.project.scenes.find((item) => item.id === fromSceneId);
+    const to = this.project.scenes.find((item) => item.id === toSceneId);
+    if (!from || !to || from.id === to.id) return null;
+    const connection: SceneConnection = {
+      id: uid(),
+      fromSceneId,
+      toSceneId,
+      kind,
+      label: label.trim(),
+    };
+    if (!from.connections) from.connections = [];
+    from.connections.push(connection);
+    this.emitPluginEvent("sceneChanged", from.id);
+    this.queueSave();
+    return connection;
+  }
+
+  removeSceneConnection(sceneId: string, connectionId: string): void {
+    const scene = this.project.scenes.find((item) => item.id === sceneId);
+    if (!scene?.connections) return;
+    scene.connections = scene.connections.filter((connection) => connection.id !== connectionId);
+    this.emitPluginEvent("sceneChanged", scene.id);
+    this.queueSave();
+  }
+
+  validateScenes(): SceneManagerIssue[] {
+    const issues: SceneManagerIssue[] = [];
+    const names = new Map<string, number>();
+    for (const scene of this.project.scenes) names.set(scene.name, (names.get(scene.name) ?? 0) + 1);
+    if (!this.project.scenes.some((item) => item.id === this.project.mainSceneId)) {
+      issues.push({ level: "error", sceneId: this.activeSceneId, message: "Nenhuma cena principal válida definida." });
+    }
+    for (const scene of this.project.scenes) {
+      if ((names.get(scene.name) ?? 0) > 1) issues.push({ level: "warn", sceneId: scene.id, message: `Nome duplicado: ${scene.name}.` });
+      if (!scene.nodes.some((node) => node.type === "root")) issues.push({ level: "error", sceneId: scene.id, message: "A cena não possui nó raiz." });
+      for (const dependencyId of scene.dependencies ?? []) {
+        if (dependencyId === scene.id) issues.push({ level: "error", sceneId: scene.id, message: "A cena depende de si mesma." });
+        else if (!this.project.scenes.some((item) => item.id === dependencyId)) issues.push({ level: "error", sceneId: scene.id, message: "Dependência aponta para uma cena inexistente." });
+      }
+      if (this.sceneHasDependencyCycle(scene.id)) issues.push({ level: "error", sceneId: scene.id, message: "Ciclo de dependências detectado." });
+      for (const connection of scene.connections ?? []) {
+        if (connection.toSceneId === scene.id) issues.push({ level: "error", sceneId: scene.id, message: "Conexão aponta para a própria cena." });
+        else if (!this.project.scenes.some((item) => item.id === connection.toSceneId)) issues.push({ level: "error", sceneId: scene.id, message: "Conexão aponta para uma cena inexistente." });
+      }
+      if (scene.transition && (scene.transition.duration < 0 || scene.transition.duration > 10)) {
+        issues.push({ level: "warn", sceneId: scene.id, message: "Duração de transição fora do intervalo recomendado (0–10s)." });
+      }
+    }
+    return issues;
+  }
+
+  private sceneHasDependencyCycle(sceneId: string): boolean {
+    const visit = (id: string, path: Set<string>): boolean => {
+      if (path.has(id)) return true;
+      const scene = this.project.scenes.find((item) => item.id === id);
+      if (!scene?.dependencies?.length) return false;
+      const nextPath = new Set(path).add(id);
+      return scene.dependencies.some((next) => visit(next, nextPath));
+    };
+    return visit(sceneId, new Set());
+  }
+
+  instantiateScene(sourceId: string, targetId = this.activeSceneId, offset: [number, number, number] = [0, 0, 0]): string | null {
+    const source = this.project.scenes.find((scene) => scene.id === sourceId);
+    const target = this.project.scenes.find((scene) => scene.id === targetId);
+    if (!source || !target) return null;
+    if (target.id !== this.activeSceneId) this.setActiveScene(target.id);
+    const targetRoot = target.nodes.find((node) => node.type === "root");
+    if (!targetRoot) return null;
+    const instanceId = uid();
+    const sourceNodes = source.nodes.filter((node) => node.type !== "root");
+    const mapping = new Map(sourceNodes.map((node) => [node.id, uid()]));
+    const instance: NodeData = {
+      id: instanceId,
+      name: this.uniqueName(`${source.name} Instância`),
+      type: "group",
+      parentId: targetRoot.id,
+      children: [],
+      visible: true,
+      transform: { position: [...offset], rotation: [0, 0, 0], scale: [1, 1, 1] },
+      scripts: [],
+    };
+    const clones = sourceNodes.map((node) => {
+      const copy = clone(node);
+      copy.id = mapping.get(node.id)!;
+      copy.parentId = node.parentId && mapping.has(node.parentId) ? mapping.get(node.parentId)! : instanceId;
+      copy.children = node.children.map((child) => mapping.get(child)).filter((value): value is string => Boolean(value));
+      copy.scripts = node.scripts.map((script) => ({ ...script }));
+      if (copy.parentId === instanceId) {
+        copy.transform.position = [
+          copy.transform.position[0] + offset[0],
+          copy.transform.position[1] + offset[1],
+          copy.transform.position[2] + offset[2],
+        ];
+      }
+      return copy;
+    });
+    instance.children = clones.filter((node) => node.parentId === instanceId).map((node) => node.id);
+    target.nodes.push(instance, ...clones);
+    targetRoot.children.push(instance.id);
+    this.buildScene();
+    this.selectNode(instanceId);
+    this.callbacks.onTree?.(this.getTree());
+    this.emitPluginEvent("sceneChanged", target.id);
+    this.queueSave();
+    this.log(`Cena ${source.name} instanciada em ${target.name}`, "info");
+    return instanceId;
+  }
+
+  getLoadedSceneInstances(): LoadedSceneInstance[] {
+    return Array.from(this.loadedSceneInstances.values()).map((instance) => ({
+      id: instance.id,
+      sceneId: instance.sceneId,
+      name: instance.name,
+      workspace: instance.workspace,
+    }));
+  }
+
+  loadSceneMode(sceneId: string): string | null {
+    const scene = this.project.scenes.find((item) => item.id === sceneId);
+    if (!scene) return null;
+    if (scene.loadMode === "additive") return this.loadSceneAdditive(sceneId);
+    this.setScene(sceneId);
+    return null;
+  }
+
+  loadSceneAdditive(sceneId: string): string | null {
+    const scene = this.project.scenes.find((item) => item.id === sceneId);
+    if (!scene) return null;
+    const instanceId = uid();
+    const group = new THREE.Group();
+    group.name = `${scene.name} [${instanceId.slice(0, 4)}]`;
+    group.userData.sceneInstanceId = instanceId;
+    group.userData.sceneId = scene.id;
+    const nodeIds: string[] = [];
+    const objects = new Map<string, THREE.Object3D>();
+    const root = scene.nodes.find((node) => node.type === "root");
+    const entries = scene.nodes
+      .filter((node) => node.type !== "root")
+      .map((data) => {
+        const runtimeData = clone(data);
+        runtimeData.id = `${instanceId}:${data.id}`;
+        const object = this.createRuntimeObject(runtimeData, instanceId);
+        objects.set(data.id, object);
+        nodeIds.push(runtimeData.id);
+        return { data, object };
+      });
+    for (const { data, object } of entries) {
+      const parent = data.parentId ? objects.get(data.parentId) : undefined;
+      (parent ?? group).add(object);
+      this.applyNodeTransform(object, data);
+      object.visible = data.visible;
+    }
+    if (!root) group.add(new THREE.Group());
+    const targetScene = scene.workspace === "2d" ? this.scene2D : this.scene3D;
+    targetScene.add(group);
+    this.loadedSceneInstances.set(instanceId, { id: instanceId, sceneId: scene.id, name: scene.name, workspace: scene.workspace, group, nodeIds });
+    this.emitPluginEvent("sceneChanged", scene.id);
+    this.log(`Cena carregada em modo aditivo: ${scene.name}`, "info");
+    return instanceId;
+  }
+
+  unloadSceneInstance(instanceId: string): boolean {
+    const instance = this.loadedSceneInstances.get(instanceId);
+    if (!instance) return false;
+    instance.group.parent?.remove(instance.group);
+    this.disposeObjectTree(instance.group);
+    instance.nodeIds.forEach((id) => this.particleStates.delete(id));
+    this.loadedSceneInstances.delete(instanceId);
+    this.autoLoadedSceneIds.delete(instanceId);
+    this.emitPluginEvent("sceneChanged", instance.sceneId);
+    this.log(`Cena descarregada: ${instance.name}`, "info");
+    return true;
+  }
+
+  unloadScenesOf(sceneId: string): number {
+    let count = 0;
+    for (const [instanceId, instance] of this.loadedSceneInstances) {
+      if (instance.sceneId === sceneId && this.unloadSceneInstance(instanceId)) count += 1;
+    }
+    return count;
+  }
+
+  private createRuntimeObject(data: NodeData, instanceId: string): THREE.Object3D {
+    if (data.type === "mesh" && data.mesh) {
+      const material = this.buildMaterial(data.mesh.materialId);
+      if (data.mesh.primitive === "model") {
+        const group = new THREE.Group();
+        if (data.mesh.modelAssetId) this.loadRuntimeModel(group, data.mesh.modelAssetId);
+        return group;
+      }
+      const geometry = this.geometryFor(data.mesh.primitive);
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.castShadow = data.mesh.castShadow;
+      mesh.receiveShadow = data.mesh.receiveShadow;
+      if (data.mesh.primitive !== "plane" && !material.transparent) this.addOutline(mesh, geometry, this.getMaterialAsset(data.mesh.materialId));
+      return mesh;
+    }
+    if (data.type === "sprite" && data.sprite) {
+      const material = this.buildMaterial(data.sprite.materialId, true);
+      const mesh = new THREE.Mesh(this.geometryFor("plane"), material);
+      mesh.scale.set(data.sprite.width, data.sprite.height, 1);
+      const group = new THREE.Group();
+      group.add(mesh);
+      return group;
+    }
+    if (data.type === "light" && data.light) return this.createRuntimeLight(data.light);
+    if (data.type === "camera" && data.camera) return this.createCamera(data);
+    if (data.type === "particles" && data.particles) {
+      const runtime = { ...data, id: `${instanceId}:${data.id}` };
+      return this.createParticles(runtime);
+    }
+    return new THREE.Group();
+  }
+
+  private createRuntimeLight(component: LightComponent): THREE.Light {
+    const color = new THREE.Color(component.color);
+    if (component.kind === "ambient") return new THREE.AmbientLight(color, component.intensity);
+    if (component.kind === "point") {
+      const light = new THREE.PointLight(color, component.intensity, component.range, component.decay);
+      light.castShadow = component.castShadow;
+      this.applyShadowSettings(light, component);
+      return light;
+    }
+    if (component.kind === "spot") {
+      const light = new THREE.SpotLight(color, component.intensity, component.range, component.angle, component.penumbra, component.decay);
+      light.castShadow = component.castShadow;
+      this.applyShadowSettings(light, component);
+      light.add(light.target);
+      return light;
+    }
+    const light = new THREE.DirectionalLight(color, component.intensity);
+    light.castShadow = component.castShadow;
+    this.applyShadowSettings(light, component);
+    light.add(light.target);
+    return light;
+  }
+
+  private loadRuntimeModel(target: THREE.Group, assetId: string): void {
+    const asset = this.project.assets.models.find((item) => item.id === assetId);
+    if (!asset) return;
+    new GLTFLoader().load(
+      asset.dataUrl,
+      (gltf) => {
+        gltf.scene.traverse((child) => {
+          if (child instanceof THREE.Mesh) {
+            child.castShadow = true;
+            child.receiveShadow = true;
+            const materials = Array.isArray(child.material) ? child.material : [child.material];
+            materials.forEach((material) => {
+              if ("map" in material && material.map) (material as THREE.MeshStandardMaterial).map!.colorSpace = THREE.SRGBColorSpace;
+            });
+          }
+        });
+        target.add(gltf.scene);
+      },
+      undefined,
+      () => this.log(`Falha ao carregar modelo ${asset.name}`, "error"),
+    );
+  }
+
+  private loadStartupScenes(): void {
+    for (const scene of this.project.scenes) {
+      if (scene.id === this.activeSceneId || !scene.loadOnStart) continue;
+      if (this.getLoadedSceneInstances().some((instance) => instance.sceneId === scene.id)) continue;
+      const instanceId = this.loadSceneAdditive(scene.id);
+      if (instanceId) this.autoLoadedSceneIds.add(instanceId);
+    }
+  }
+
+  private unloadAutoLoadedScenes(): void {
+    for (const instanceId of Array.from(this.autoLoadedSceneIds)) this.unloadSceneInstance(instanceId);
+    this.autoLoadedSceneIds.clear();
+  }
+
+  async transitionToScene(id: string, override?: SceneTransition): Promise<boolean> {
+    const scene = this.project.scenes.find((item) => item.id === id);
+    if (!scene) return false;
+    const transition = override ?? scene.transition ?? DEFAULT_SCENE_TRANSITION;
+    if (transition.type === "none" || transition.duration <= 0) {
+      this.setScene(id);
+      return true;
+    }
+    const token = ++this.transitionToken;
+    this.transitionOverlay?.remove();
+    const overlay = document.createElement("div");
+    overlay.style.cssText = `position:fixed;inset:0;z-index:10000;pointer-events:none;background:${transition.color};opacity:0;transition:opacity ${transition.duration * 500}ms ease;`;
+    document.body.appendChild(overlay);
+    this.transitionOverlay = overlay;
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    overlay.style.opacity = "1";
+    await new Promise<void>((resolve) => window.setTimeout(resolve, transition.duration * 500));
+    if (token !== this.transitionToken) return false;
+    this.setScene(id);
+    overlay.style.opacity = "0";
+    await new Promise<void>((resolve) => window.setTimeout(resolve, transition.duration * 500));
+    if (token === this.transitionToken) {
+      overlay.remove();
+      this.transitionOverlay = null;
+    }
+    return true;
+  }
+
+  exportScene(id: string): void {
+    const scene = this.project.scenes.find((item) => item.id === id);
+    if (!scene) return;
+    const blob = new Blob([JSON.stringify(scene, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `${scene.name.replace(/[^\w-]+/g, "_") || "cena"}.scene.json`;
+    anchor.click();
+    URL.revokeObjectURL(url);
+    this.log(`Cena exportada: ${scene.name}`, "info");
+  }
+
+  async importScene(file: File): Promise<string | null> {
+    try {
+      const scene = JSON.parse(await readFileAsText(file)) as SceneData;
+      if (!scene || !scene.workspace || !Array.isArray(scene.nodes) || !scene.settings) throw new Error("Cena inválida");
+      const nodeIds = new Map(scene.nodes.map((node) => [node.id, uid()]));
+      scene.id = uid();
+      scene.name = this.uniqueSceneName(scene.name || "Cena Importada");
+      scene.nodes = scene.nodes.map((node) => ({
+        ...node,
+        id: nodeIds.get(node.id) ?? uid(),
+        parentId: node.parentId ? nodeIds.get(node.parentId) ?? null : null,
+        children: node.children.map((child) => nodeIds.get(child)).filter((value): value is string => Boolean(value)),
+        scripts: node.scripts?.map((script) => ({ ...script })) ?? [],
+      }));
+      scene.clips = (scene.clips ?? []).map((clip) => ({
+        ...clip,
+        id: uid(),
+        tracks: clip.tracks.map((track) => ({ ...track, id: uid(), nodeId: nodeIds.get(track.nodeId) ?? track.nodeId, keys: track.keys.map((key) => ({ ...key, id: uid() })) })),
+      }));
+      scene.folderId = scene.folderId ?? null;
+      scene.description = scene.description ?? "";
+      scene.tags = scene.tags ?? [];
+      scene.loadMode = scene.loadMode ?? "single";
+      scene.loadOnStart = scene.loadOnStart ?? false;
+      scene.order = this.project.scenes.length;
+      scene.dependencies = [];
+      scene.connections = [];
+      scene.transition = scene.transition ?? { ...DEFAULT_SCENE_TRANSITION };
+      this.project.scenes.push(scene);
+      this.setActiveScene(scene.id);
+      this.queueSave();
+      this.log(`Cena importada: ${scene.name}`, "info");
+      return scene.id;
+    } catch (error) {
+      this.log(`Falha ao importar cena: ${(error as Error).message}`, "error");
+      return null;
+    }
+  }
+
+  // ---------------------------------------------------------------- plugins
+
+  getPlugins(): PluginView[] {
+    return this.project.plugins.map((record) => {
+      const runtime = this.pluginRuntimes.get(record.id);
+      const commands: PluginCommandInfo[] = runtime
+        ? Array.from(runtime.commands.entries()).map(([id, command]) => ({ id, label: command.label, description: command.description }))
+        : [];
+      return {
+        ...clone(record),
+        active: Boolean(runtime && !runtime.error),
+        error: runtime?.error ?? null,
+        commands,
+      };
+    });
+  }
+
+  installPlugin(input: {
+    name: string;
+    version?: string;
+    author?: string;
+    description?: string;
+    apiVersion?: string;
+    source: string;
+    enabled?: boolean;
+  }): string | null {
+    const name = input.name.trim();
+    const source = input.source.trim();
+    if (!name || !source) {
+      this.log("Plugin inválido: nome e código são obrigatórios", "warn");
+      return null;
+    }
+    const record: PluginRecord = {
+      id: `plugin_${uid()}`,
+      name,
+      version: input.version?.trim() || "1.0.0",
+      author: input.author?.trim() || "Desconhecido",
+      description: input.description?.trim() || "",
+      apiVersion: input.apiVersion?.trim() || "1",
+      enabled: input.enabled ?? true,
+      source,
+      installedAt: Date.now(),
+    };
+    this.project.plugins.push(record);
+    this.emitPluginEvent("pluginsChanged", record.id);
+    this.queueSave();
+    this.log(`Plugin instalado: ${record.name}`, "info");
+    if (record.enabled) this.activatePlugin(record.id);
+    return record.id;
+  }
+
+  removePlugin(id: string): boolean {
+    const record = this.project.plugins.find((plugin) => plugin.id === id);
+    if (!record) return false;
+    this.deactivatePlugin(id, false);
+    this.project.plugins = this.project.plugins.filter((plugin) => plugin.id !== id);
+    this.emitPluginEvent("pluginsChanged", id);
+    this.queueSave();
+    this.log(`Plugin removido: ${record.name}`, "info");
+    return true;
+  }
+
+  setPluginEnabled(id: string, enabled: boolean): boolean {
+    const record = this.project.plugins.find((plugin) => plugin.id === id);
+    if (!record) return false;
+    record.enabled = enabled;
+    if (enabled) this.activatePlugin(id);
+    else this.deactivatePlugin(id, false);
+    this.emitPluginEvent("pluginsChanged", id);
+    this.queueSave();
+    return true;
+  }
+
+  activatePlugin(id: string): boolean {
+    const record = this.project.plugins.find((plugin) => plugin.id === id);
+    if (!record) return false;
+    const existing = this.pluginRuntimes.get(id);
+    if (existing && !existing.error) return true;
+    if (existing) this.pluginRuntimes.delete(id);
+    const runtime: PluginRuntime = {
+      api: null as unknown as PluginApi,
+      module: {},
+      commands: new Map(),
+      handlers: new Map(),
+      error: null,
+    };
+    const api = this.createPluginApi(record, runtime);
+    runtime.api = api;
+    try {
+      const factory = new Function(
+        "api",
+        `"use strict";\n${record.source}\n; return typeof plugin !== "undefined" ? plugin : (typeof module !== "undefined" && module.exports ? module.exports : null);`,
+      );
+      const loaded = factory(api) as PluginModule | null;
+      if (!loaded || typeof loaded !== "object") throw new Error("O plugin precisa expor um objeto plugin ou module.exports.");
+      runtime.module = loaded;
+      this.pluginRuntimes.set(id, runtime);
+      if (typeof loaded.onLoad === "function") loaded.onLoad(api);
+      record.enabled = true;
+      this.log(`Plugin ativado: ${record.name}`, "info");
+      this.emitPluginEvent("pluginsChanged", id);
+      this.queueSave();
+      return true;
+    } catch (error) {
+      runtime.error = (error as Error).message;
+      this.pluginRuntimes.set(id, runtime);
+      record.enabled = false;
+      this.log(`Falha ao ativar ${record.name}: ${runtime.error}`, "error");
+      this.emitPluginEvent("pluginsChanged", id);
+      this.queueSave();
+      return false;
+    }
+  }
+
+  deactivatePlugin(id: string, persist = true): boolean {
+    const runtime = this.pluginRuntimes.get(id);
+    if (!runtime) return false;
+    try {
+      if (typeof runtime.module.onUnload === "function") runtime.module.onUnload(runtime.api);
+    } catch (error) {
+      this.log(`Erro ao descarregar plugin: ${(error as Error).message}`, "error");
+    }
+    this.pluginRuntimes.delete(id);
+    const record = this.project.plugins.find((plugin) => plugin.id === id);
+    if (record && persist) record.enabled = false;
+    if (persist) {
+      this.emitPluginEvent("pluginsChanged", id);
+      this.queueSave();
+    }
+    return true;
+  }
+
+  updatePluginSource(id: string, source: string): boolean {
+    const record = this.project.plugins.find((plugin) => plugin.id === id);
+    if (!record || !source.trim()) return false;
+    const wasEnabled = record.enabled;
+    this.deactivatePlugin(id, false);
+    record.source = source;
+    this.queueSave();
+    if (wasEnabled) return this.activatePlugin(id);
+    this.emitPluginEvent("pluginsChanged", id);
+    return true;
+  }
+
+  runPluginCommand(pluginId: string, commandId: string): boolean {
+    const runtime = this.pluginRuntimes.get(pluginId);
+    const command = runtime?.commands.get(commandId);
+    if (!runtime || !command) return false;
+    try {
+      command.handler(runtime.api);
+      return true;
+    } catch (error) {
+      runtime.error = (error as Error).message;
+      this.log(`Erro no comando ${command.label}: ${runtime.error}`, "error");
+      this.emitPluginEvent("pluginsChanged", pluginId);
+      return false;
+    }
+  }
+
+  private activateEnabledPlugins(): void {
+    for (const record of this.project.plugins) {
+      if (record.enabled) this.activatePlugin(record.id);
+    }
+  }
+
+  private updatePlugins(delta: number): void {
+    this.pluginDelta = delta;
+    for (const [id, runtime] of this.pluginRuntimes) {
+      if (runtime.error || typeof runtime.module.onUpdate !== "function") continue;
+      try {
+        runtime.module.onUpdate(runtime.api, delta);
+      } catch (error) {
+        runtime.error = (error as Error).message;
+        this.log(`Erro no plugin ${this.project.plugins.find((plugin) => plugin.id === id)?.name ?? id}: ${runtime.error}`, "error");
+        this.emitPluginEvent("pluginsChanged", id);
+      }
+    }
+  }
+
+  private emitPluginEvent(event: string, ...args: unknown[]): void {
+    for (const runtime of this.pluginRuntimes.values()) {
+      if (runtime.error) continue;
+      const handlers = runtime.handlers.get(event);
+      handlers?.forEach((handler) => {
+        try {
+          handler(...args);
+        } catch (error) {
+          runtime.error = (error as Error).message;
+          this.log(`Erro em evento ${event}: ${runtime.error}`, "error");
+        }
+      });
+      const hook = runtime.module[`on${event.charAt(0).toUpperCase()}${event.slice(1)}`];
+      if (typeof hook === "function") {
+        try {
+          (hook as (...values: unknown[]) => void)(...args);
+        } catch (error) {
+          runtime.error = (error as Error).message;
+          this.log(`Erro no hook ${event}: ${runtime.error}`, "error");
+        }
+      }
+    }
+  }
+
+  private createPluginApi(record: PluginRecord, runtime: PluginRuntime): PluginApi {
+    const engine = this;
+    return {
+      log: (message, level = "info") => engine.log(`[${record.name}] ${message}`, level),
+      notify: (message) => engine.log(`[${record.name}] ${message}`, "info"),
+      scene: {
+        active: () => {
+          const scene = engine.activeScene;
+          return scene ? { id: scene.id, name: scene.name, workspace: scene.workspace } : null;
+        },
+        list: () => engine.project.scenes.map((scene) => ({ id: scene.id, name: scene.name, workspace: scene.workspace, main: scene.id === engine.project.mainSceneId })),
+        create: (workspace, name) => engine.createScene(workspace, name),
+        setActive: (id) => engine.setScene(id),
+        load: (id) => engine.loadSceneAdditive(id),
+        unload: (instanceId) => engine.unloadSceneInstance(instanceId),
+        transition: (id) => engine.transitionToScene(id),
+        main: (id) => engine.setMainScene(id),
+        findNode: (name) => {
+          const node = engine.activeScene.nodes.find((item) => item.name === name);
+          return node ? clone(node) : null;
+        },
+        nodes: () => clone(engine.activeScene.nodes),
+        addPrimitive: (primitive) => engine.addPrimitive(primitive),
+        addLight: (kind) => engine.addLight(kind),
+        addCamera: () => engine.addCamera(),
+        removeNode: (id) => engine.removeNode(id),
+        selectNode: (id) => engine.selectNode(id),
+        setMaterial: (nodeId, materialId) => engine.setNodeMaterial(nodeId, materialId),
+        updateTransform: (id, patch) => engine.updateTransform(id, patch),
+      },
+      material: {
+        list: () => engine.project.assets.materials.map((material) => ({ id: material.id, name: material.name, kind: material.kind })),
+        create: (name) => engine.createMaterial(name),
+        update: (id, patch) => engine.updateMaterialAsset(id, patch),
+        apply: (nodeId, materialId) => engine.setNodeMaterial(nodeId, materialId),
+      },
+      commands: {
+        register: (label, handler, description = "") => {
+          const commandId = `command_${uid()}`;
+          runtime.commands.set(commandId, { label, description, handler });
+          return commandId;
+        },
+      },
+      on: (event, handler) => {
+        const handlers = runtime.handlers.get(event) ?? new Set();
+        handlers.add(handler);
+        runtime.handlers.set(event, handlers);
+        return () => handlers.delete(handler);
+      },
+      get time() {
+        return engine.playTime;
+      },
+      get delta() {
+        return engine.pluginDelta;
+      },
+    };
+  }
+
   // -------------------------------------------------------------------- play
 
   play(): void {
@@ -1756,6 +2639,7 @@ export class GameEngine {
     this.inputs.clear();
     this.pressed.clear();
     this.buildScene();
+    this.loadStartupScenes();
     this.transform.detach();
     this.records.forEach((record) => this.removeHelper(record));
     this.buildPhysics();
@@ -1790,6 +2674,7 @@ export class GameEngine {
     this.physics?.dispose();
     this.physics = null;
     this.scriptInstances = [];
+    this.unloadAutoLoadedScenes();
     this.buildScene();
     this.callbacks.onSelection?.(this.getSelection());
     this.callbacks.onPlay?.(false);
@@ -2362,6 +3247,33 @@ export class GameEngine {
     };
     data.scripts = (asset?.scripts ?? []).map((assetId) => ({ assetId, enabled: true }));
     return this.commitNewNode(data);
+  }
+
+  removeNode(id: string): boolean {
+    const data = this.activeScene.nodes.find((node) => node.id === id);
+    if (!data || data.type === "root") return false;
+    this.pushHistory();
+    const ids = new Set<string>([data.id]);
+    const collect = (nodeId: string) => {
+      const node = this.activeScene.nodes.find((item) => item.id === nodeId);
+      node?.children.forEach((child) => {
+        ids.add(child);
+        collect(child);
+      });
+    };
+    collect(data.id);
+    this.activeScene.nodes = this.activeScene.nodes.filter((node) => !ids.has(node.id));
+    const parent = this.activeScene.nodes.find((node) => node.id === data.parentId);
+    if (parent) parent.children = parent.children.filter((child) => child !== data.id);
+    if (this.selectedNodeId && ids.has(this.selectedNodeId)) this.selectedNodeId = parent?.id ?? null;
+    this.buildScene();
+    this.callbacks.onTree?.(this.getTree());
+    this.callbacks.onSelection?.(this.getSelection());
+    this.callbacks.onPhysics?.(this.getPhysicsInfo());
+    this.emitPluginEvent("sceneChanged", this.activeSceneId);
+    this.log(`Excluído: ${data.name}`, "info");
+    this.queueSave();
+    return true;
   }
 
   deleteSelectedNode(): void {
@@ -3606,6 +4518,8 @@ export class GameEngine {
   async importProject(file: File): Promise<void> {
     try {
       const data = await readProjectFile(file);
+      for (const id of Array.from(this.pluginRuntimes.keys())) this.deactivatePlugin(id, false);
+      this.pluginRuntimes.clear();
       this.project = data;
       this.normalizeProject();
       this.activeSceneId = data.activeSceneId;
@@ -3616,6 +4530,7 @@ export class GameEngine {
       this.textureCache.forEach((entry) => entry.texture.dispose());
       this.textureCache.clear();
       this.setActiveScene(data.activeSceneId, true);
+      this.activateEnabledPlugins();
       this.callbacks.onTree?.(this.getTree());
       this.callbacks.onAssets?.(this.getAssets());
       this.callbacks.onClips?.(this.getClips());
@@ -3712,6 +4627,10 @@ export class GameEngine {
     if (this.saveTimer) window.clearTimeout(this.saveTimer);
     void this.save(false);
     this.stopAudio();
+    for (const id of Array.from(this.pluginRuntimes.keys())) this.deactivatePlugin(id, false);
+    this.pluginRuntimes.clear();
+    this.transitionOverlay?.remove();
+    this.transitionOverlay = null;
     this.physics?.dispose();
     this.controls3D.dispose();
     this.controls2D.dispose();
@@ -3720,7 +4639,8 @@ export class GameEngine {
     this.textureCache.clear();
     this.geometryCache.forEach((geometry) => geometry.dispose());
     this.geometryCache.clear();
-    this.toonGradient.dispose();
+    this.toonGradients.forEach((texture) => texture.dispose());
+    this.toonGradients.clear();
     this.atmosphere.dispose();
     this.grid3D.dispose();
     this.clearSkybox();

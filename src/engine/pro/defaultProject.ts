@@ -5,6 +5,7 @@ import {
   DEFAULT_SKYBOX,
   DEFAULT_WEATHER,
   DEFAULT_MATERIAL,
+  DEFAULT_SCENE_TRANSITION,
   uid,
   type LightKind,
   type MaterialAsset,
@@ -119,6 +120,14 @@ function create3DScene(): SceneData {
     workspace: "3d",
     nodes,
     clips: [],
+    description: "Cena 3D inicial do projeto.",
+    tags: ["inicial", "3d"],
+    loadMode: "single",
+    loadOnStart: false,
+    order: 0,
+    dependencies: [],
+    connections: [],
+    transition: { ...DEFAULT_SCENE_TRANSITION },
     settings: settings({ ambientIntensity: 0.55, ambientColor: "#cfe6ff" }),
   };
 }
@@ -147,6 +156,14 @@ function create2DScene(): SceneData {
     workspace: "2d",
     nodes,
     clips: [],
+    description: "Cena 2D inicial do projeto.",
+    tags: ["inicial", "2d"],
+    loadMode: "single",
+    loadOnStart: false,
+    order: 1,
+    dependencies: [],
+    connections: [],
+    transition: { ...DEFAULT_SCENE_TRANSITION },
     settings: settings({
       background: "#1b1236",
       ambientColor: "#a9c4ff",
@@ -170,6 +187,14 @@ export function createEmptyScene(workspace: Workspace, name?: string): SceneData
     workspace,
     nodes: [root],
     clips: [],
+    description: "",
+    tags: [],
+    loadMode: "single",
+    loadOnStart: false,
+    order: 0,
+    dependencies: [],
+    connections: [],
+    transition: { ...DEFAULT_SCENE_TRANSITION },
     settings: settings(workspace === "2d" ? { gridSize: 24, gridDivisions: 24 } : {}),
   };
 }
@@ -179,6 +204,7 @@ export function createDefaultProject(): ProjectData {
     version: 1,
     name: "Novo Projeto",
     activeSceneId: "scene_3d",
+    mainSceneId: "scene_3d",
     scenes: [create3DScene(), create2DScene()],
     assets: {
       textures: [],
@@ -195,6 +221,7 @@ export function createDefaultProject(): ProjectData {
       audio: [],
       folders: [],
     },
+    plugins: [],
     render: { toneMapping: "aces", exposure: 1, shadowType: "pcf", pixelRatio: 1 },
   };
 }

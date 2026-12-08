@@ -737,24 +737,83 @@ function AssetInspector({ selection, engine, locked, lastNodeId, onRefresh }: { 
 
   if (selection.assetKind === "materials") {
     const material = asset as unknown as MaterialAsset;
+    const set = (patch: Partial<MaterialAsset>) => apply(() => engine.updateMaterialAsset(material.id, patch));
+    const textureOptions = [{ value: "", label: "Nenhuma" }, ...assets.textures.map((texture) => ({ value: texture.id, label: texture.name }))];
+    const textureRow = (label: string, key: keyof MaterialAsset) => (
+      <SelectRow label={label} value={String(material[key] ?? "")} options={textureOptions} onChange={(value) => set({ [key]: value || null } as Partial<MaterialAsset>)} />
+    );
     return (
       <>
         <Section title="Material">
-          <SelectRow label="Modelo" value={material.kind} options={[{ value: "pbr", label: "PBR (Standard)" }, { value: "toon", label: "Toon (cel)" }, { value: "unlit", label: "Unlit" }, { value: "shader", label: "Shader" }]} onChange={(value) => apply(() => engine.updateMaterialAsset(material.id, { kind: value as MaterialAsset["kind"] }))} />
-          <ColorRow label="Cor" value={material.color} onChange={(value) => apply(() => engine.updateMaterialAsset(material.id, { color: value }))} />
-          <NumberRow label="Metalness" value={material.metalness} min={0} max={1} step={0.01} slider onChange={(value) => apply(() => engine.updateMaterialAsset(material.id, { metalness: value }))} />
-          <NumberRow label="Roughness" value={material.roughness} min={0} max={1} step={0.01} slider onChange={(value) => apply(() => engine.updateMaterialAsset(material.id, { roughness: value }))} />
-          <ColorRow label="Emissivo" value={material.emissive} onChange={(value) => apply(() => engine.updateMaterialAsset(material.id, { emissive: value }))} />
-          <NumberRow label="Intensidade emissiva" value={material.emissiveIntensity} min={0} max={5} step={0.05} slider onChange={(value) => apply(() => engine.updateMaterialAsset(material.id, { emissiveIntensity: value }))} />
-          <NumberRow label="Opacidade" value={material.opacity} min={0} max={1} step={0.01} slider onChange={(value) => apply(() => engine.updateMaterialAsset(material.id, { opacity: value, transparent: value < 1 }))} />
-          <ToggleRow label="Transparente" value={material.transparent} onChange={(value) => apply(() => engine.updateMaterialAsset(material.id, { transparent: value }))} />
-          <ToggleRow label="Wireframe" value={material.wireframe} onChange={(value) => apply(() => engine.updateMaterialAsset(material.id, { wireframe: value }))} />
-          <SelectRow label="Lado" value={material.side} options={[{ value: "front", label: "Frente" }, { value: "back", label: "Trás" }, { value: "double", label: "Duplo" }]} onChange={(value) => apply(() => engine.updateMaterialAsset(material.id, { side: value as MaterialAsset["side"] }))} />
-          <ToggleRow label="Flat shading" value={material.flatShading} onChange={(value) => apply(() => engine.updateMaterialAsset(material.id, { flatShading: value }))} />
-          <SelectRow label="Textura" value={material.textureId ?? ""} options={[{ value: "", label: "Nenhuma" }, ...assets.textures.map((texture) => ({ value: texture.id, label: texture.name }))]} onChange={(value) => apply(() => engine.updateMaterialAsset(material.id, { textureId: value || null }))} />
-          {material.kind === "shader" ? <SelectRow label="Shader" value={material.shaderId ?? ""} options={[{ value: "", label: "Nenhum" }, ...assets.shaders.map((shader) => ({ value: shader.id, label: shader.name }))]} onChange={(value) => apply(() => engine.updateMaterialAsset(material.id, { shaderId: value || null }))} /> : null}
+          <SelectRow label="Modelo" value={material.kind} options={[{ value: "pbr", label: "PBR (Físico)" }, { value: "toon", label: "Toon / Anime" }, { value: "unlit", label: "Sem iluminação" }, { value: "shader", label: "Shader" }]} onChange={(value) => set({ kind: value as MaterialAsset["kind"] })} />
           {lastNodeId ? <Action onClick={() => apply(() => engine.setNodeMaterial(lastNodeId, material.id))}>Aplicar ao nó selecionado anteriormente</Action> : null}
+          <ColorRow label="Cor base" value={material.color} onChange={(value) => set({ color: value })} />
+          <NumberRow label="Metalicidade" value={material.metalness} min={0} max={1} step={0.01} slider onChange={(value) => set({ metalness: value })} />
+          <NumberRow label="Rugosidade" value={material.roughness} min={0} max={1} step={0.01} slider onChange={(value) => set({ roughness: value })} />
+          <ColorRow label="Emissivo" value={material.emissive} onChange={(value) => set({ emissive: value })} />
+          <NumberRow label="Intensidade emissiva" value={material.emissiveIntensity} min={0} max={10} step={0.05} slider onChange={(value) => set({ emissiveIntensity: value })} />
+          <NumberRow label="Opacidade" value={material.opacity} min={0} max={1} step={0.01} slider onChange={(value) => set({ opacity: value, transparent: value < 1 })} />
+          <ToggleRow label="Transparente" value={material.transparent} onChange={(value) => set({ transparent: value })} />
+          <NumberRow label="Teste alfa" value={material.alphaTest ?? 0} min={0} max={1} step={0.01} slider onChange={(value) => set({ alphaTest: value })} />
+          <ToggleRow label="Escrita de profundidade" value={material.depthWrite ?? true} onChange={(value) => set({ depthWrite: value })} />
+          <ToggleRow label="Aramado" value={material.wireframe} onChange={(value) => set({ wireframe: value })} />
+          <SelectRow label="Lado" value={material.side} options={[{ value: "front", label: "Frente" }, { value: "back", label: "Trás" }, { value: "double", label: "Duplo" }]} onChange={(value) => set({ side: value as MaterialAsset["side"] })} />
+          <ToggleRow label="Sombreamento plano" value={material.flatShading} onChange={(value) => set({ flatShading: value })} />
+          {material.kind === "shader" ? <SelectRow label="Shader" value={material.shaderId ?? ""} options={[{ value: "", label: "Nenhum" }, ...assets.shaders.map((shader) => ({ value: shader.id, label: shader.name }))]} onChange={(value) => set({ shaderId: value || null })} /> : null}
         </Section>
+
+        {material.kind === "pbr" ? (
+          <Section title="PBR / Superfície" defaultOpen>
+            <NumberRow label="Verniz" value={material.clearcoat ?? 0} min={0} max={1} step={0.01} slider onChange={(value) => set({ clearcoat: value })} />
+            <NumberRow label="Rugosidade do verniz" value={material.clearcoatRoughness ?? 0.2} min={0} max={1} step={0.01} slider onChange={(value) => set({ clearcoatRoughness: value })} />
+            <NumberRow label="Brilho lateral" value={material.sheen ?? 0} min={0} max={1} step={0.01} slider onChange={(value) => set({ sheen: value })} />
+            <ColorRow label="Cor do brilho lateral" value={material.sheenColor ?? "#ffffff"} onChange={(value) => set({ sheenColor: value })} />
+            <NumberRow label="Rugosidade do brilho lateral" value={material.sheenRoughness ?? 0.5} min={0} max={1} step={0.01} slider onChange={(value) => set({ sheenRoughness: value })} />
+            <NumberRow label="Transmissão" value={material.transmission ?? 0} min={0} max={1} step={0.01} slider onChange={(value) => set({ transmission: value })} />
+            <NumberRow label="Espessura" value={material.thickness ?? 0.5} min={0} max={10} step={0.05} slider onChange={(value) => set({ thickness: value })} />
+            <NumberRow label="Índice de refração" value={material.ior ?? 1.5} min={1} max={2.5} step={0.01} slider onChange={(value) => set({ ior: value })} />
+            <ColorRow label="Atenuação" value={material.attenuationColor ?? "#ffffff"} onChange={(value) => set({ attenuationColor: value })} />
+            <NumberRow label="Distância de atenuação" value={material.attenuationDistance ?? 10} min={0.1} max={100} step={0.1} slider onChange={(value) => set({ attenuationDistance: value })} />
+            <NumberRow label="Intensidade especular" value={material.specularIntensity ?? 1} min={0} max={2} step={0.01} slider onChange={(value) => set({ specularIntensity: value })} />
+            <ColorRow label="Cor especular" value={material.specularColor ?? "#ffffff"} onChange={(value) => set({ specularColor: value })} />
+            <NumberRow label="Intensidade do ambiente" value={material.envMapIntensity ?? 1} min={0} max={3} step={0.05} slider onChange={(value) => set({ envMapIntensity: value })} />
+          </Section>
+        ) : null}
+
+        {material.kind === "toon" ? (
+          <Section title="Toon / Anime" defaultOpen>
+            <NumberRow label="Degraus de sombreamento" value={material.toonSteps ?? 4} min={2} max={8} step={1} slider onChange={(value) => set({ toonSteps: Math.round(value) })} />
+            <ColorRow label="Luz de contorno" value={material.toonRimColor ?? "#ffffff"} onChange={(value) => set({ toonRimColor: value })} />
+            <NumberRow label="Força da luz de contorno" value={material.toonRimStrength ?? 0.18} min={0} max={1} step={0.01} slider onChange={(value) => set({ toonRimStrength: value })} />
+            <NumberRow label="Força do especular" value={material.toonSpecularStrength ?? 0.12} min={0} max={1} step={0.01} slider onChange={(value) => set({ toonSpecularStrength: value })} />
+            <ColorRow label="Cor do contorno" value={material.outlineColor ?? "#090b10"} onChange={(value) => set({ outlineColor: value })} />
+            <NumberRow label="Espessura do contorno" value={material.outlineWidth ?? 0.035} min={0} max={0.2} step={0.005} slider onChange={(value) => set({ outlineWidth: value })} />
+            <NumberRow label="Opacidade do contorno" value={material.outlineOpacity ?? 0.9} min={0} max={1} step={0.01} slider onChange={(value) => set({ outlineOpacity: value })} />
+          </Section>
+        ) : null}
+
+        <Section title="Texturas" defaultOpen>
+          {textureRow("Cor base", "textureId")}
+          {material.kind !== "unlit" ? textureRow("Normal", "normalTextureId") : null}
+          {material.kind === "pbr" ? textureRow("Rugosidade", "roughnessTextureId") : null}
+          {material.kind === "pbr" ? textureRow("Metalicidade", "metalnessTextureId") : null}
+          {material.kind !== "unlit" ? textureRow("Oclusão (AO)", "aoTextureId") : null}
+          {material.kind !== "unlit" ? textureRow("Emissivo", "emissiveTextureId") : null}
+          {textureRow("Opacidade", "opacityTextureId")}
+          <NumberRow label="Escala U" value={material.textureScaleX ?? 1} min={0.01} max={20} step={0.05} slider onChange={(value) => set({ textureScaleX: value })} />
+          <NumberRow label="Escala V" value={material.textureScaleY ?? 1} min={0.01} max={20} step={0.05} slider onChange={(value) => set({ textureScaleY: value })} />
+          <NumberRow label="Deslocamento U" value={material.textureOffsetX ?? 0} min={-10} max={10} step={0.01} slider onChange={(value) => set({ textureOffsetX: value })} />
+          <NumberRow label="Deslocamento V" value={material.textureOffsetY ?? 0} min={-10} max={10} step={0.01} slider onChange={(value) => set({ textureOffsetY: value })} />
+          {material.kind !== "unlit" ? <NumberRow label="Força da normal" value={material.normalScale ?? 1} min={0} max={4} step={0.05} slider onChange={(value) => set({ normalScale: value })} /> : null}
+          {material.kind !== "unlit" ? <NumberRow label="Intensidade AO" value={material.aoIntensity ?? 1} min={0} max={3} step={0.05} slider onChange={(value) => set({ aoIntensity: value })} /> : null}
+        </Section>
+
+        <Section title="Contorno" defaultOpen={false}>
+          <ColorRow label="Cor" value={material.outlineColor ?? "#090b10"} onChange={(value) => set({ outlineColor: value })} />
+          <NumberRow label="Espessura" value={material.outlineWidth ?? 0.035} min={0} max={0.2} step={0.005} slider onChange={(value) => set({ outlineWidth: value })} />
+          <NumberRow label="Opacidade" value={material.outlineOpacity ?? 0.9} min={0} max={1} step={0.01} slider onChange={(value) => set({ outlineOpacity: value })} />
+        </Section>
+
         <Section title="Avançado" defaultOpen={false}>
           <div className="prop-row"><span>ID</span><code className="prop-code">{name}</code></div>
           <Action danger onClick={() => apply(() => engine.deleteMaterial(material.id))}>Excluir material</Action>
