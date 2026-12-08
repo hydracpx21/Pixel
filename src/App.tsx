@@ -291,6 +291,7 @@ export default function App() {
             <StudioView
               project={studioProject}
               onExit={() => setStudioProject(null)}
+              onNewProject={() => { setStudioProject(null); setModal({ kind: "new" }); }}
             />
           </Suspense>
         </div>

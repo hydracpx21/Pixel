@@ -3853,3 +3853,128 @@ body.is-resizing-panels .studio-dock__resizer {
     grid-template-columns: 1fr;
   }
 }
+
+/* ---------- scene manager / api docs ---------- */
+
+.scene-manager {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px 18px;
+}
+
+.scene-manager__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.scene-manager button {
+  padding: 7px 10px;
+  border: 1px solid #2c2c38;
+  border-radius: 7px;
+  background: #191922;
+  color: #d7dce8;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.scene-manager button:hover:not(:disabled) {
+  border-color: #3d5f9a;
+  background: #1d2638;
+}
+
+.scene-manager button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.scene-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 330px;
+  overflow: auto;
+}
+
+.scene-row {
+  display: grid;
+  grid-template-columns: 46px minmax(120px, 1fr) auto auto auto;
+  align-items: center;
+  gap: 6px;
+  padding: 7px;
+  border: 1px solid #23232d;
+  border-radius: 8px;
+  background: #14141b;
+}
+
+.scene-row.is-active {
+  border-color: #335b99;
+  background: #162034;
+}
+
+.scene-row__badge {
+  color: #7f9dc7;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-align: center;
+}
+
+.scene-row__name {
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid #292934;
+  border-radius: 6px;
+  background: #0d0d12;
+  color: #e7eaf2;
+  font: inherit;
+  font-size: 12px;
+}
+
+.scene-manager__footer {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.scene-manager .ghost-btn--danger {
+  border-color: #4a2630;
+  color: #ff9aa8;
+}
+
+.api-docs {
+  max-height: 72vh;
+  overflow: auto;
+  padding: 16px 18px 20px;
+  color: #c9d0de;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.api-docs h3 {
+  margin: 16px 0 6px;
+  color: #8fb6e8;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.api-docs pre {
+  margin: 0;
+  padding: 10px 12px;
+  overflow: auto;
+  border: 1px solid #24242e;
+  border-radius: 7px;
+  background: #0c0c11;
+  color: #b9d4f2;
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 11px;
+}
+
+.api-docs code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: #1b1b24;
+  color: #a9c8f2;
+}

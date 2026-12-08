@@ -136,13 +136,16 @@ function flatten(nodes: TreeViewNode[]): TreeViewNode[] {
 interface StudioViewProps {
   project: Project;
   onExit: () => void;
+  onNewProject?: () => void;
 }
 
-export function StudioView({ project, onExit }: StudioViewProps) {
+export function StudioView({ project, onExit, onNewProject }: StudioViewProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<GameEngine | null>(null);
   const importRef = useRef<HTMLInputElement>(null);
   const modelInputRef = useRef<HTMLInputElement>(null);
+  const textureInputRef = useRef<HTMLInputElement>(null);
+  const audioInputRef = useRef<HTMLInputElement>(null);
   const [, setReady] = useState(false);
   const [tree, setTree] = useState<TreeViewNode | null>(null);
   const [selection, setSelection] = useState<StudioSelection | null>(null);
@@ -181,7 +184,8 @@ export function StudioView({ project, onExit }: StudioViewProps) {
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(["root"]));
   const [menuOpen, setMenuOpen] = useState<string | null>(null);
   const [moreMenu, setMoreMenu] = useState(false);
-  const [dialog, setDialog] = useState<"shortcuts" | "about" | "settings" | null>(null);
+  const [dialog, setDialog] = useState<"shortcuts" | "about" | "settings" | "scenes" | "docs" | null>(null);
+  const [fullscreen, setFullscreen] = useState(Boolean(document.fullscreenElement));
   const [toast, setToast] = useState<string | null>(null);
   const [modelFiles, setModelFiles] = useState<File[] | null>(null);
   const [canBack, setCanBack] = useState(false);
@@ -315,6 +319,19 @@ export function StudioView({ project, onExit }: StudioViewProps) {
   }, [applySelection, project.name, refresh]);
 
   const engine = () => engineRef.current;
+
+  useEffect(() => {
+    const update = () => {
+      setFullscreen(Boolean(document.fullscreenElement));
+      setCompact(window.matchMedia("(max-width: 820px)").matches);
+    };
+    window.addEventListener("resize", update);
+    document.addEventListener("fullscreenchange", update);
+    return () => {
+      window.removeEventListener("resize", update);
+      document.removeEventListener("fullscreenchange", update);
+    };
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -466,17 +483,49 @@ export function StudioView({ project, onExit }: StudioViewProps) {
   const workspace = engine()?.getWorkspace() ?? "3d";
   const cameras = tree ? flatten([tree]).filter((node) => node.type === "camera") : [];
 
+  const openDock = (tab: DockTab) => {
+    setDockTab(tab);
+    setPanels((current) => ({ ...current, dock: true }));
+  };
+
+  const resetLayout = () => {
+    setPanels({ left: true, right: true, dock: true });
+    setPanelSizes({ left: 300, right: 300, dock: 288 });
+    notify("Layout restaurado");
+  };
+
+  const toggleFullscreen = async () => {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen({ navigationUI: "hide" });
+    } catch {
+      notify("Não foi possível alternar a tela cheia");
+    }
+  };
+
+  const renameSelected = () => {
+    if (selection?.kind !== "node") return;
+    const next = window.prompt("Nome do nó", selection.name);
+    if (next?.trim()) {
+      engine()?.renameNode(selection.id, next.trim());
+      refresh();
+    }
+  };
+
   const menus: Array<{ id: string; label: string; items: MenuEntry[] }> = [
     {
       id: "arquivo",
       label: "Arquivo",
       items: [
+        { label: "Novo projeto…", action: () => { if (onNewProject) { saveProject(); onNewProject(); } }, disabled: !onNewProject },
+        { label: "Abrir projeto JSON…", action: () => importRef.current?.click() },
         { label: "Salvar projeto", shortcut: "Ctrl+S", action: saveProject },
         { label: "Exportar projeto JSON", action: () => engine()?.exportProject() },
-        { label: "Importar modelo 3D…", action: () => modelInputRef.current?.click() },
-        { label: "Importar projeto JSON", action: () => importRef.current?.click() },
         "sep",
-        { label: "Configurações do projeto", action: () => setDialog("settings") },
+        { label: "Importar modelo 3D…", action: () => modelInputRef.current?.click() },
+        { label: "Importar textura…", action: () => textureInputRef.current?.click() },
+        { label: "Importar áudio…", action: () => audioInputRef.current?.click() },
+        "sep",
         { label: "Voltar ao Project Manager", action: onExit },
       ],
     },
@@ -484,28 +533,69 @@ export function StudioView({ project, onExit }: StudioViewProps) {
       id: "editar",
       label: "Editar",
       items: [
-        { label: "Desfazer", shortcut: "Ctrl+Z", action: () => engine()?.undo(), disabled: !canUndo },
-        { label: "Refazer", shortcut: "Ctrl+Shift+Z", action: () => engine()?.redo(), disabled: !canRedo },
+        { label: "Desfazer", shortcut: "Ctrl+Z", action: () => { engine()?.undo(); refresh(); }, disabled: !canUndo },
+        { label: "Refazer", shortcut: "Ctrl+Shift+Z", action: () => { engine()?.redo(); refresh(); }, disabled: !canRedo },
         "sep",
-        { label: "Duplicar", shortcut: "Ctrl+D", action: () => engine()?.duplicateSelectedNode() },
-        { label: "Excluir", shortcut: "Del", action: () => engine()?.deleteSelectedNode(), danger: true },
+        { label: "Duplicar seleção", shortcut: "Ctrl+D", action: () => { engine()?.duplicateSelectedNode(); refresh(); }, disabled: selection?.kind !== "node" },
+        { label: "Renomear seleção…", action: renameSelected, disabled: selection?.kind !== "node" },
+        { label: "Excluir seleção", shortcut: "Del", action: () => { engine()?.deleteSelectedNode(); refresh(); }, disabled: selection?.kind !== "node", danger: true },
+        "sep",
+        { label: "Enquadrar seleção", shortcut: "F", action: () => engine()?.frameSelected(), disabled: selection?.kind !== "node" },
       ],
     },
     {
-      id: "jogo",
-      label: "Jogo",
+      id: "projeto",
+      label: "Projeto",
       items: [
-        { label: "Executar cena", shortcut: "F5", action: () => engine()?.play() },
-        { label: "Pausar", action: () => engine()?.togglePause(), disabled: !playing },
-        { label: "Parar", action: () => engine()?.stop(), disabled: !playing },
+        { label: "Configurações do projeto…", action: () => setDialog("settings") },
+        { label: "Gerenciar cenas…", action: () => setDialog("scenes") },
+        { label: "Renomear projeto…", action: () => { const next = window.prompt("Nome do projeto", engine()?.getProjectName() ?? project.name); if (next?.trim()) { engine()?.renameProject(next.trim()); notify("Projeto renomeado"); refresh(); } } },
+        "sep",
+        { label: "Abrir pasta de recursos", action: () => openDock("arquivos") },
+        { label: "Abrir materiais", action: () => openDock("materiais") },
+        { label: "Abrir animações", action: () => openDock("animacao") },
+        "sep",
+        { label: "Exportar projeto JSON", action: () => engine()?.exportProject() },
+      ],
+    },
+    {
+      id: "cena",
+      label: "Cena",
+      items: [
+        { label: "Executar cena", shortcut: "F5", action: () => { engine()?.play(); refresh(); } },
+        { label: "Pausar", action: () => { engine()?.togglePause(); refresh(); }, disabled: !playing },
+        { label: "Parar", action: () => { engine()?.stop(); refresh(); }, disabled: !playing },
+        "sep",
+        { label: "Nova cena 3D", action: () => { engine()?.createScene("3d"); refresh(); } },
+        { label: "Nova cena 2D", action: () => { engine()?.createScene("2d"); refresh(); } },
+        { label: "Gerenciar cenas…", action: () => setDialog("scenes") },
+        { label: "Duplicar cena atual", action: () => { const id = engine()?.getActiveSceneId(); if (id) { engine()?.duplicateScene(id); refresh(); } } },
+        "sep",
+        { label: "Mostrar grade", action: toggleGrid },
+        { label: "Prévia da câmera do jogo", action: toggleCameraPreview },
         "sep",
         ...ADD_ITEMS.map((item) => ({ label: `Adicionar ${item.label}`, action: () => addMesh(item.primitive) })),
         { label: "Adicionar Grupo", action: () => addFromPanel("group") },
-        { label: "Adicionar Luz Direcional", action: () => engine()?.addLight("directional") },
-        { label: "Adicionar Câmera", action: () => engine()?.addCamera() },
-        { label: "Adicionar Partículas", action: () => engine()?.addParticles() },
-        { label: "Adicionar Áudio", action: () => engine()?.addAudioNode() },
-        ...(workspace === "2d" ? [{ label: "Adicionar Sprite", action: () => engine()?.addSprite() }] : []),
+        { label: "Adicionar Luz Direcional", action: () => addFromPanel("light") },
+        { label: "Adicionar Câmera", action: () => addFromPanel("camera") },
+        { label: "Adicionar Partículas", action: () => addFromPanel("particles") },
+        { label: "Adicionar Áudio", action: () => addFromPanel("audio") },
+        ...(workspace === "2d" ? [{ label: "Adicionar Sprite", action: () => addFromPanel("sprite") }] : []),
+      ],
+    },
+    {
+      id: "depurar",
+      label: "Depurar",
+      items: [
+        { label: "Executar cena", shortcut: "F5", action: () => { engine()?.play(); refresh(); } },
+        { label: "Reiniciar execução", action: () => { engine()?.stop(); engine()?.play(); refresh(); } },
+        "sep",
+        { label: "Abrir console", action: () => openDock("console") },
+        { label: "Limpar console", action: () => { engine()?.clearLogs(); notify("Console limpo"); } },
+        { label: "Estatísticas da cena", action: () => { openDock("console"); engine()?.runCommand("stats"); } },
+        "sep",
+        { label: "Wireframe", action: toggleWireframe },
+        { label: "Mostrar colisores", action: () => { const next = !(sceneSettings?.physicsDebug ?? false); engine()?.setSceneSettings({ physicsDebug: next }); setSceneSettings((current) => current ? { ...current, physicsDebug: next } : current); notify(next ? "Colisores visíveis" : "Colisores ocultos"); } },
       ],
     },
     {
@@ -516,15 +606,22 @@ export function StudioView({ project, onExit }: StudioViewProps) {
         { label: panels.right ? "Ocultar Inspetor" : "Mostrar Inspetor", action: () => togglePanel("right") },
         { label: panels.dock ? "Ocultar painel inferior" : "Mostrar painel inferior", action: () => togglePanel("dock") },
         "sep",
-        { label: "Configurações do projeto", action: () => setDialog("settings") },
+        { label: "Expandir viewport", action: () => { setPanels({ left: false, right: false, dock: false }); notify("Viewport expandido"); } },
+        { label: "Restaurar layout padrão", action: resetLayout },
+        "sep",
+        { label: fullscreen ? "Sair da tela cheia" : "Tela cheia", action: toggleFullscreen },
       ],
     },
     {
       id: "ajuda",
       label: "Ajuda",
       items: [
-        { label: "Atalhos", action: () => setDialog("shortcuts") },
+        { label: "Atalhos do editor", action: () => setDialog("shortcuts") },
+        { label: "Documentação da API", action: () => setDialog("docs") },
         { label: "Sobre o Pixel Studio", action: () => setDialog("about") },
+        "sep",
+        { label: "Repositório no GitHub", action: () => window.open("https://github.com/hydracpx21/Pixel", "_blank", "noopener,noreferrer") },
+        { label: "Reportar problema", action: () => window.open("https://github.com/hydracpx21/Pixel/issues", "_blank", "noopener,noreferrer") },
       ],
     },
   ];
@@ -535,6 +632,8 @@ export function StudioView({ project, onExit }: StudioViewProps) {
   return (
     <div className={`studio${compact ? " studio--compact" : ""}`}>
       <input ref={importRef} type="file" accept=".json,application/json" style={{ display: "none" }} onChange={(event) => { const file = event.target.files?.[0]; if (file) importProject(file); event.target.value = ""; }} />
+      <input ref={textureInputRef} type="file" accept="image/*" style={{ display: "none" }} onChange={(event) => { const file = event.target.files?.[0]; if (file) void engine()?.importTexture(file).then(refresh); event.target.value = ""; }} />
+      <input ref={audioInputRef} type="file" accept="audio/*" style={{ display: "none" }} onChange={(event) => { const file = event.target.files?.[0]; if (file) void engine()?.importAudio(file).then(refresh); event.target.value = ""; }} />
       <input
         ref={modelInputRef}
         type="file"
@@ -750,9 +849,9 @@ export function StudioView({ project, onExit }: StudioViewProps) {
 
       {dialog ? (
         <div className="studio-dialog-scrim" onClick={() => setDialog(null)}>
-          <div className={`studio-dialog${dialog === "settings" ? " studio-dialog--wide" : ""}`} onClick={(event) => event.stopPropagation()}>
+          <div className={`studio-dialog${dialog === "settings" || dialog === "scenes" ? " studio-dialog--wide" : ""}`} onClick={(event) => event.stopPropagation()}>
             <header>
-              <h2>{dialog === "shortcuts" ? "Atalhos do Studio" : dialog === "about" ? "Sobre o Pixel Studio" : "Configurações do Projeto"}</h2>
+              <h2>{dialog === "shortcuts" ? "Atalhos do Studio" : dialog === "about" ? "Sobre o Pixel Studio" : dialog === "scenes" ? "Gerenciar Cenas" : dialog === "docs" ? "Documentação da API" : "Configurações do Projeto"}</h2>
               <button type="button" className="panel-close" onClick={() => setDialog(null)} aria-label="Fechar"><IconClose size={15} /></button>
             </header>
             {dialog === "shortcuts" ? (
@@ -776,8 +875,12 @@ export function StudioView({ project, onExit }: StudioViewProps) {
                 <p>Engine 2D e 3D com cenas reais, grafo de nós, PBR/Toon/Unlit/Shader, texturas, luzes e sombras, física cannon-es/planck, animação por keyframes, câmeras, scripts e biblioteca única de recursos.</p>
                 <div className="about-studio__meta"><span>Versão 1.0.0</span><span>{rendererName}</span><span>Three.js r187</span></div>
               </div>
-            ) : (
+            ) : dialog === "settings" ? (
               <SettingsDialog engine={engine()} scene={sceneSettings} render={renderSettings} onRefresh={refresh} />
+            ) : dialog === "scenes" ? (
+              <SceneManagerDialog engine={engine()} onRefresh={refresh} onClose={() => setDialog(null)} />
+            ) : (
+              <ApiDocsDialog />
             )}
           </div>
         </div>
@@ -798,6 +901,64 @@ export function StudioView({ project, onExit }: StudioViewProps) {
       ) : null}
 
       {toast ? <div className="studio-toast" role="status"><IconBolt size={15} />{toast}</div> : null}
+    </div>
+  );
+}
+
+function SceneManagerDialog({ engine, onRefresh, onClose }: { engine: GameEngine | null; onRefresh: () => void; onClose: () => void }) {
+  const scenes = engine?.getScenes() ?? [];
+  const activeId = engine?.getActiveSceneId();
+  return (
+    <div className="scene-manager">
+      <div className="scene-manager__actions">
+        <button type="button" className="ghost-btn" onClick={() => { engine?.createScene("3d"); onRefresh(); }}>+ Nova cena 3D</button>
+        <button type="button" className="ghost-btn" onClick={() => { engine?.createScene("2d"); onRefresh(); }}>+ Nova cena 2D</button>
+      </div>
+      <div className="scene-list">
+        {scenes.map((scene) => (
+          <div key={scene.id} className={`scene-row${scene.id === activeId ? " is-active" : ""}`}>
+            <span className="scene-row__badge">{scene.workspace.toUpperCase()}</span>
+            <input
+              className="scene-row__name"
+              defaultValue={scene.name}
+              aria-label={`Nome da cena ${scene.name}`}
+              onBlur={(event) => { if (event.target.value.trim() && event.target.value.trim() !== scene.name) { engine?.renameScene(scene.id, event.target.value); onRefresh(); } }}
+            />
+            <button type="button" className="ghost-btn" disabled={scene.id === activeId} onClick={() => { engine?.setScene(scene.id); onRefresh(); }}>{scene.id === activeId ? "Ativa" : "Abrir"}</button>
+            <button type="button" className="ghost-btn" onClick={() => { engine?.duplicateScene(scene.id); onRefresh(); }}>Duplicar</button>
+            <button type="button" className="ghost-btn ghost-btn--danger" disabled={scenes.length <= 1} onClick={() => { if (engine?.deleteScene(scene.id)) onRefresh(); }}>Excluir</button>
+          </div>
+        ))}
+      </div>
+      <p className="panel-empty">Renomeie no campo, alterne com Abrir ou duplique uma cena completa, incluindo nós, animações e configurações.</p>
+      <div className="scene-manager__footer"><button type="button" className="ghost-btn" onClick={onClose}>Fechar</button></div>
+    </div>
+  );
+}
+
+function ApiDocsDialog() {
+  return (
+    <div className="api-docs">
+      <p>Scripts de nó usam o objeto <code>api</code>. O código deve retornar um objeto com <code>start</code> e/ou <code>update</code>.</p>
+      <h3>Nó e entrada</h3>
+      <pre>{`api.node.position / rotation / scale
+api.node.setPosition(x, y, z)
+api.input.isDown("KeyW")
+api.time, api.delta`}</pre>
+      <h3>Cena e objetos</h3>
+      <pre>{`api.scene.find("Nome do nó")
+api.scene.nodeCount()
+api.scene.spawn("cube", [x, y, z])`}</pre>
+      <h3>Atmosfera e clima</h3>
+      <pre>{`api.atmosphere.setTime(18.5)
+api.atmosphere.setWeather("rain", 0.8)
+api.atmosphere.setSky({ cloudCoverage: 0.7 })
+api.atmosphere.setClouds({ cloudSpeed: 1.2 })`}</pre>
+      <h3>Animação de modelos</h3>
+      <pre>{`api.animation.clips
+api.animation.playModel("Walk")
+api.animation.stopModel()`}</pre>
+      <p>As configurações completas de céu, clima, renderização e física ficam em <strong>Projeto → Configurações do projeto</strong>.</p>
     </div>
   );
 }

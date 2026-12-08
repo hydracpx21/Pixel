@@ -420,6 +420,7 @@ export interface ScriptApi {
   scene: {
     find: (name: string) => { id: string; name: string } | null;
     nodeCount: () => number;
+    spawn: (primitive: PrimitiveKind, position?: [number, number, number]) => string;
   };
   atmosphere: {
     get timeOfDay(): number;

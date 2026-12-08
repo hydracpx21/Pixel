@@ -1470,8 +1470,8 @@ export class GameEngine {
     this.setActiveScene(id);
   }
 
-  createScene(workspace: Workspace = this.getWorkspace()): void {
-    const scene = createEmptyScene(workspace);
+  createScene(workspace: Workspace = this.getWorkspace(), name?: string): void {
+    const scene = createEmptyScene(workspace, name);
     this.project.scenes.push(scene);
     this.setActiveScene(scene.id);
     this.queueSave();
@@ -1479,6 +1479,73 @@ export class GameEngine {
     this.callbacks.onTree?.(this.getTree());
     this.callbacks.onClips?.(clone(scene.clips));
     this.callbacks.onSceneSettings?.(clone(scene.settings));
+  }
+
+  renameScene(id: string, name: string): void {
+    const clean = name.trim();
+    const scene = this.project.scenes.find((item) => item.id === id);
+    if (!scene || !clean) return;
+    scene.name = clean;
+    if (id === this.activeSceneId) this.callbacks.onTree?.(this.getTree());
+    this.queueSave();
+    this.log(`Cena renomeada para ${clean}`, "info");
+  }
+
+  duplicateScene(id: string): string | null {
+    const source = this.project.scenes.find((item) => item.id === id);
+    if (!source) return null;
+    const scene = clone(source);
+    scene.id = uid();
+    scene.name = this.uniqueSceneName(`${source.name} Cópia`);
+    const nodeIds = new Map(source.nodes.map((node) => [node.id, uid()]));
+    scene.nodes = scene.nodes.map((node) => ({
+      ...node,
+      id: nodeIds.get(node.id) ?? uid(),
+      parentId: node.parentId ? nodeIds.get(node.parentId) ?? null : null,
+      children: node.children.map((childId) => nodeIds.get(childId)).filter((value): value is string => Boolean(value)),
+      scripts: node.scripts.map((ref) => ({ ...ref })),
+    }));
+    scene.clips = scene.clips.map((clip) => ({
+      ...clip,
+      id: uid(),
+      tracks: clip.tracks.map((track) => ({
+        ...track,
+        id: uid(),
+        nodeId: nodeIds.get(track.nodeId) ?? track.nodeId,
+        keys: track.keys.map((key) => ({ ...key, id: uid() })),
+      })),
+    }));
+    this.project.scenes.push(scene);
+    this.setActiveScene(scene.id);
+    this.queueSave();
+    this.log(`Cena ${scene.name} duplicada`, "info");
+    return scene.id;
+  }
+
+  deleteScene(id: string): boolean {
+    if (this.project.scenes.length <= 1) {
+      this.log("O projeto precisa manter ao menos uma cena", "warn");
+      return false;
+    }
+    const index = this.project.scenes.findIndex((item) => item.id === id);
+    if (index < 0) return false;
+    const [removed] = this.project.scenes.splice(index, 1);
+    if (removed.id === this.activeSceneId) {
+      const next = this.project.scenes[Math.max(0, index - 1)] ?? this.project.scenes[0];
+      this.setActiveScene(next.id);
+    } else {
+      this.queueSave();
+    }
+    this.log(`Cena ${removed.name} excluída`, "info");
+    return true;
+  }
+
+  private uniqueSceneName(base: string): string {
+    const names = new Set(this.project.scenes.map((scene) => scene.name));
+    if (!names.has(base)) return base;
+    let index = 2;
+    while (names.has(`${base} ${index}`)) index += 1;
+    return `${base} ${index}`;
   }
 
   setWorkspace(workspace: Workspace): void {
@@ -1734,6 +1801,11 @@ export class GameEngine {
           return found ? { id: found.id, name: found.name } : null;
         },
         nodeCount: () => this.activeScene.nodes.length,
+        spawn: (primitive, position) => {
+          const id = engine.addPrimitive(primitive);
+          if (position) engine.updateTransform(id, { position });
+          return id;
+        },
       },
       atmosphere: {
         get timeOfDay() {
