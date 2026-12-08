@@ -514,3 +514,19 @@ export function IconWireframe(props: IconProps) {
     </svg>
   );
 }
+
+export function IconExpand(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M8.5 3.5H3.5v5M15.5 3.5h5v5M8.5 20.5h-5v-5M20.5 15.5v5h-5" />
+    </svg>
+  );
+}
+
+export function IconCollapse(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M3.5 8.5h5v-5M20.5 8.5h-5v-5M3.5 15.5h5v5M20.5 15.5h-5v5" />
+    </svg>
+  );
+}

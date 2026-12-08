@@ -19,6 +19,7 @@ import { HierarchyPanel, InspectorPanel, ManipulatePanel, PerformancePanel, Stud
 import { StudioDock, type DockTab } from "./StudioDock";
 import type { TransformPatch } from "./TransformFields";
 import { PixelMark } from "../icons";
+import { TouchModeButton } from "../TouchModeButton";
 import {
   IconBolt,
   IconCamera,
@@ -165,7 +166,12 @@ export function StudioView({ project, onExit }: StudioViewProps) {
   const [canRedo, setCanRedo] = useState(false);
   const [lastNodeId, setLastNodeId] = useState<string | null>(null);
   const [dockTab, setDockTab] = useState<DockTab>("arquivos");
-  const [panels, setPanels] = useState({ left: true, right: true, dock: true });
+  const isCompactViewport = () => window.matchMedia("(max-width: 820px)").matches;
+  const [compact, setCompact] = useState(isCompactViewport);
+  const [panels, setPanels] = useState(() => {
+    const compactViewport = isCompactViewport();
+    return { left: !compactViewport, right: !compactViewport, dock: !compactViewport };
+  });
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(["root"]));
   const [menuOpen, setMenuOpen] = useState<string | null>(null);
   const [projectMenu, setProjectMenu] = useState(false);
@@ -329,8 +335,22 @@ export function StudioView({ project, onExit }: StudioViewProps) {
     setTool(next);
   };
 
+  useEffect(() => {
+    const query = window.matchMedia("(max-width: 820px)");
+    const apply = () => {
+      setCompact(query.matches);
+      setPanels({ left: !query.matches, right: !query.matches, dock: !query.matches });
+    };
+    query.addEventListener("change", apply);
+    return () => query.removeEventListener("change", apply);
+  }, []);
+
   const togglePanel = (panel: "left" | "right" | "dock") => {
-    setPanels((current) => ({ ...current, [panel]: !current[panel] }));
+    setPanels((current) => {
+      const open = !current[panel];
+      if (compact) return { left: false, right: false, dock: false, [panel]: open };
+      return { ...current, [panel]: open };
+    });
   };
 
   const toggleGrid = () => {
@@ -481,7 +501,7 @@ export function StudioView({ project, onExit }: StudioViewProps) {
   const tone = playing ? (paused ? "paused" : "playing") : "ready";
 
   return (
-    <div className="studio">
+    <div className={`studio${compact ? " studio--compact" : ""}`}>
       <input ref={importRef} type="file" accept=".json,application/json" style={{ display: "none" }} onChange={(event) => { const file = event.target.files?.[0]; if (file) importProject(file); event.target.value = ""; }} />
       <header className="studio-menubar">
         <div className="studio-menubar__brand"><PixelMark size={28} /></div>
@@ -517,6 +537,7 @@ export function StudioView({ project, onExit }: StudioViewProps) {
           ) : null}
         </div>
         <div className="studio-menubar__controls">
+          <TouchModeButton className="window-btn" />
           <button type="button" className="icon-btn window-btn" onClick={onExit} aria-label="Fechar projeto" title="Fechar projeto"><IconClose size={18} /></button>
         </div>
       </header>
@@ -562,7 +583,11 @@ export function StudioView({ project, onExit }: StudioViewProps) {
         </div>
       </div>
 
-      <div className="studio__main" style={{ gridTemplateColumns: `${panels.left ? 300 : 0}px minmax(0, 1fr) ${panels.right ? 300 : 0}px` }}>
+      {compact && (panels.left || panels.right || panels.dock) ? (
+        <div className="studio-mobile-scrim" onClick={() => setPanels({ left: false, right: false, dock: false })} />
+      ) : null}
+
+      <div className="studio__main" style={{ gridTemplateColumns: compact ? "minmax(0, 1fr)" : `${panels.left ? 300 : 0}px minmax(0, 1fr) ${panels.right ? 300 : 0}px` }}>
         {panels.left ? (
           <div className="studio__left">
             {tree ? (
@@ -627,7 +652,12 @@ export function StudioView({ project, onExit }: StudioViewProps) {
             <div className="viewport__canvas-wrap">
               <canvas ref={canvasRef} className="viewport__canvas" />
               <div className="viewport__hint">
-                {workspace === "2d" ? "Arraste para mover · Scroll para zoom · Clique para selecionar" : "Arraste para orbitar · Scroll para zoom · Clique para selecionar"}
+                <span className="viewport__hint-desktop">
+                  {workspace === "2d" ? "Arraste para mover · Scroll para zoom · Clique para selecionar" : "Arraste para orbitar · Scroll para zoom · Clique para selecionar"}
+                </span>
+                <span className="viewport__hint-touch">
+                  {workspace === "2d" ? "1 dedo: mover · 2 dedos: zoom · toque: selecionar" : "1 dedo: orbitar · 2 dedos: zoom/mover · toque: selecionar"}
+                </span>
               </div>
               {playing ? <div className="viewport__badge"><span />{paused ? "Pausado" : "Executando"}</div> : null}
               <div className="axis-gizmo" aria-hidden="true">

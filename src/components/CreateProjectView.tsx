@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { TouchModeButton } from "./TouchModeButton";
 import { Preview2D, PreviewLandscape } from "../art/CreateArt";
 import type { ProjectKind } from "../data/projects";
 import {
@@ -73,6 +74,7 @@ export function CreateProjectView({ onCancel, onCreate }: CreateProjectViewProps
         </div>
         <h1 className="create__title">Criar Novo Projeto</h1>
         <div className="create__controls">
+          <TouchModeButton />
           <button type="button" className="icon-btn window-btn" onClick={onCancel} aria-label="Fechar" title="Fechar">
             <IconClose size={19} />
           </button>

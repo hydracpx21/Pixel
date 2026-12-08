@@ -201,6 +201,7 @@ export class GameEngine {
     this.controls2D.dampingFactor = 0.08;
     this.controls2D.minZoom = 0.15;
     this.controls2D.maxZoom = 8;
+    this.controls2D.touches = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_PAN };
     this.controls2D.mouseButtons = {
       LEFT: THREE.MOUSE.PAN,
       MIDDLE: THREE.MOUSE.DOLLY,

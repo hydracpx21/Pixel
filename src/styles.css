@@ -2750,3 +2750,23 @@ svg {
     padding: 12px;
   }
 }
+
+/* ---------- Touch mode ---------- */
+
+.touch-mode-btn {
+  display: none;
+}
+
+@media (pointer: coarse), (max-width: 820px) {
+  .touch-mode-btn {
+    display: grid;
+  }
+}
+
+@media (pointer: coarse) {
+  .icon-btn,
+  .tool-btn,
+  .transport-btn {
+    -webkit-tap-highlight-color: transparent;
+  }
+}

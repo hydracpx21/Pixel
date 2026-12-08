@@ -1,3 +1,4 @@
+import { TouchModeButton } from "./TouchModeButton";
 import {
   IconArrowLeft,
   IconArrowRight,
@@ -97,6 +98,7 @@ export function TitleBar({
           <IconGear size={21} />
         </button>
         <span className="titlebar__divider" />
+        <TouchModeButton />
         <button
           type="button"
           className="icon-btn window-btn window-btn--close"
