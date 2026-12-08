@@ -240,6 +240,7 @@ export interface ModelAsset {
   dimensions?: [number, number, number];
   stats?: ModelAssetStats;
   animations?: string[];
+  scripts?: string[];
 }
 
 export interface ScriptAsset {
@@ -265,6 +266,40 @@ export interface AssetCollection {
   audio: AudioAsset[];
 }
 
+export type WeatherMode = "clear" | "cloudy" | "rain" | "snow" | "storm";
+
+export interface SkySettings {
+  enabled: boolean;
+  timeOfDay: number;
+  autoCycle: boolean;
+  cycleSpeed: number;
+  sunIntensity: number;
+  moonIntensity: number;
+  starIntensity: number;
+  ambientIntensity: number;
+  zenithColor: string;
+  horizonColor: string;
+  groundColor: string;
+  sunColor: string;
+  moonColor: string;
+  cloudColor: string;
+  cloudShadowColor: string;
+  cloudCoverage: number;
+  cloudDensity: number;
+  cloudSpeed: number;
+  cloudScale: number;
+  cloudHeight: number;
+  cloudThickness: number;
+  haze: number;
+}
+
+export interface WeatherSettings {
+  mode: WeatherMode;
+  intensity: number;
+  wind: number;
+  lightning: boolean;
+}
+
 export interface SceneSettings {
   background: string;
   ambientColor: string;
@@ -281,6 +316,8 @@ export interface SceneSettings {
   physicsDebug: boolean;
   physicsIterations: number;
   cameraPreview: boolean;
+  sky: SkySettings;
+  weather: WeatherSettings;
 }
 
 export interface SceneData {
@@ -384,6 +421,18 @@ export interface ScriptApi {
     find: (name: string) => { id: string; name: string } | null;
     nodeCount: () => number;
   };
+  atmosphere: {
+    get timeOfDay(): number;
+    setTime: (hours: number) => void;
+    setWeather: (mode: WeatherMode, intensity?: number) => void;
+    setSky: (patch: Partial<SkySettings>) => void;
+    setClouds: (patch: Partial<SkySettings>) => void;
+  };
+  animation: {
+    clips: string[];
+    playModel: (clip: string) => boolean;
+    stopModel: () => void;
+  };
   time: number;
   delta: number;
   log: (message: string) => void;
@@ -405,6 +454,38 @@ export interface EngineCallbacks {
   onSceneSettings?: (settings: SceneSettings) => void;
   onRenderSettings?: (settings: RenderSettings) => void;
 }
+
+export const DEFAULT_SKY: SkySettings = {
+  enabled: true,
+  timeOfDay: 10.5,
+  autoCycle: true,
+  cycleSpeed: 1,
+  sunIntensity: 1.35,
+  moonIntensity: 0.3,
+  starIntensity: 0.85,
+  ambientIntensity: 0.38,
+  zenithColor: "#1d5b9d",
+  horizonColor: "#c9deee",
+  groundColor: "#27333e",
+  sunColor: "#fff1c9",
+  moonColor: "#c9d9ff",
+  cloudColor: "#f5f1e8",
+  cloudShadowColor: "#75839a",
+  cloudCoverage: 0.44,
+  cloudDensity: 1.25,
+  cloudSpeed: 0.55,
+  cloudScale: 0.03,
+  cloudHeight: 120,
+  cloudThickness: 54,
+  haze: 0.22,
+};
+
+export const DEFAULT_WEATHER: WeatherSettings = {
+  mode: "clear",
+  intensity: 0.65,
+  wind: 0.3,
+  lightning: false,
+};
 
 export const DEFAULT_BODY: BodyComponent = {
   enabled: false,

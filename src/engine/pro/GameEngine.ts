@@ -4,6 +4,7 @@ import { TransformControls } from "three/examples/jsm/controls/TransformControls
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { sampleTrack } from "./AnimationPlayer";
 import { prepareModelFiles, type PreparedModel } from "./modelImport";
+import { normalizeAtmosphere, SkyAtmosphere } from "./skySystem";
 import { PhysicsSystem } from "./PhysicsSystem";
 import { generateTexture, type GeneratorKind } from "./textures";
 import { createEmptyScene } from "./defaultProject";
@@ -111,6 +112,8 @@ export class GameEngine {
   private grid3D: THREE.GridHelper;
   private grid2D: THREE.LineSegments;
   private audioListener: THREE.AudioListener;
+  private atmosphere: SkyAtmosphere;
+  private atmosphereSaveAt = 0;
 
   private selectedNodeId: string | null = null;
   private selectedAsset: AssetSelection | null = null;
@@ -240,6 +243,7 @@ export class GameEngine {
 
     this.audioListener = new THREE.AudioListener();
     this.scene3D.add(this.audioListener);
+    this.atmosphere = new SkyAtmosphere(this.scene3D);
 
     this.onKeyDown = (event) => this.handleKeyDown(event);
     this.onKeyUp = (event) => this.inputs.delete(event.code);
@@ -380,10 +384,8 @@ export class GameEngine {
     }
 
     const settings = this.activeScene.settings;
-    scene.background = new THREE.Color(settings.background);
-    scene.fog = settings.fogEnabled
-      ? new THREE.Fog(settings.fogColor, settings.fogNear, settings.fogFar)
-      : null;
+    normalizeAtmosphere(settings);
+    this.applyAtmosphereScene(scene, settings);
 
     this.sceneAmbient = new THREE.AmbientLight(settings.ambientColor, settings.ambientIntensity);
     scene.add(this.sceneAmbient);
@@ -940,7 +942,9 @@ export class GameEngine {
         if (record.helper) record.helper.updateMatrixWorld();
       });
 
-      this.renderer.render(this.scene, this.renderCamera());
+      const renderCamera = this.renderCamera();
+      this.updateAtmosphere(delta, renderCamera);
+      this.renderer.render(this.scene, renderCamera);
       this.cpu = performance.now() - started;
 
       this.frames += 1;
@@ -972,6 +976,47 @@ export class GameEngine {
 
   private updateModelAnimations(delta: number): void {
     this.records.forEach((record) => record.modelMixer?.update(delta));
+  }
+
+  private applyAtmosphereScene(scene: THREE.Scene, settings: SceneSettings): void {
+    const active = settings.sky.enabled && this.getWorkspace() === "3d";
+    this.atmosphere.setVisible(active);
+    if (active) {
+      scene.background = null;
+      if (settings.fogEnabled) {
+        scene.fog = new THREE.Fog(settings.fogColor, settings.fogNear, settings.fogFar);
+      } else {
+        const weather = settings.weather;
+        const storm = weather.mode === "storm" ? 1 : weather.mode === "rain" ? 0.55 : weather.mode === "snow" ? 0.42 : 0;
+        const density = 0.0012 + settings.sky.haze * 0.008 + weather.intensity * 0.003 + storm * 0.007;
+        scene.fog = new THREE.FogExp2(settings.sky.horizonColor, density);
+      }
+    } else {
+      scene.background = new THREE.Color(settings.background);
+      scene.fog = settings.fogEnabled
+        ? new THREE.Fog(settings.fogColor, settings.fogNear, settings.fogFar)
+        : null;
+    }
+  }
+
+  private updateAtmosphere(delta: number, camera: THREE.Camera): void {
+    const settings = this.activeScene.settings;
+    normalizeAtmosphere(settings);
+    if (this.getWorkspace() !== "3d" || !settings.sky.enabled) {
+      this.atmosphere.setVisible(false);
+      return;
+    }
+    this.atmosphere.setVisible(true);
+    const time = this.atmosphere.update(delta, camera, settings.sky, settings.weather);
+    if (settings.sky.autoCycle) {
+      settings.sky.timeOfDay = time;
+      this.atmosphereSaveAt += delta;
+      if (this.atmosphereSaveAt > 4) {
+        this.atmosphereSaveAt = 0;
+        this.callbacks.onSceneSettings?.(this.getSceneSettings());
+        this.queueSave();
+      }
+    }
   }
 
   private updateAnimations(): void {
@@ -1645,6 +1690,8 @@ export class GameEngine {
 
   private createScriptApi(nodeId: string, object: THREE.Object3D): ScriptApi {
     const data = this.activeScene.nodes.find((node) => node.id === nodeId);
+    const engine = this;
+    const record = this.records.get(nodeId);
     return {
       node: {
         id: nodeId,
@@ -1687,6 +1734,47 @@ export class GameEngine {
           return found ? { id: found.id, name: found.name } : null;
         },
         nodeCount: () => this.activeScene.nodes.length,
+      },
+      atmosphere: {
+        get timeOfDay() {
+          return engine.activeScene.settings.sky.timeOfDay;
+        },
+        setTime: (hours) => {
+          engine.activeScene.settings.sky.timeOfDay = ((hours % 24) + 24) % 24;
+          engine.applyAtmosphereScene(engine.scene, engine.activeScene.settings);
+          engine.callbacks.onSceneSettings?.(engine.getSceneSettings());
+          engine.queueSave();
+        },
+        setWeather: (mode, intensity) => {
+          engine.activeScene.settings.weather.mode = mode;
+          if (intensity !== undefined) engine.activeScene.settings.weather.intensity = Math.min(1.5, Math.max(0, intensity));
+          engine.applyAtmosphereScene(engine.scene, engine.activeScene.settings);
+          engine.callbacks.onSceneSettings?.(engine.getSceneSettings());
+          engine.queueSave();
+        },
+        setSky: (patch) => {
+          Object.assign(engine.activeScene.settings.sky, patch);
+          engine.applyAtmosphereScene(engine.scene, engine.activeScene.settings);
+          engine.callbacks.onSceneSettings?.(engine.getSceneSettings());
+          engine.queueSave();
+        },
+        setClouds: (patch) => {
+          Object.assign(engine.activeScene.settings.sky, patch);
+          engine.applyAtmosphereScene(engine.scene, engine.activeScene.settings);
+          engine.callbacks.onSceneSettings?.(engine.getSceneSettings());
+          engine.queueSave();
+        },
+      },
+      animation: {
+        get clips() {
+          return Array.from(record?.modelActions?.keys() ?? []);
+        },
+        playModel: (clip) => {
+          if (!record?.modelActions?.has(clip)) return false;
+          engine.setModelClip(nodeId, clip);
+          return true;
+        },
+        stopModel: () => engine.setModelClip(nodeId, null),
       },
       time: 0,
       delta: 0,
@@ -1750,11 +1838,9 @@ export class GameEngine {
     this.beginEdit();
     Object.assign(this.activeScene.settings, patch);
     const settings = this.activeScene.settings;
+    normalizeAtmosphere(settings);
     const scene = this.scene;
-    scene.background = new THREE.Color(settings.background);
-    scene.fog = settings.fogEnabled
-      ? new THREE.Fog(settings.fogColor, settings.fogNear, settings.fogFar)
-      : null;
+    this.applyAtmosphereScene(scene, settings);
     if (this.sceneAmbient) {
       this.sceneAmbient.color.set(settings.ambientColor);
       this.sceneAmbient.intensity = settings.ambientIntensity;
@@ -1936,6 +2022,7 @@ export class GameEngine {
       castShadow: true,
       receiveShadow: true,
     };
+    data.scripts = (asset?.scripts ?? []).map((assetId) => ({ assetId, enabled: true }));
     return this.commitNewNode(data);
   }
 
@@ -2213,6 +2300,19 @@ export class GameEngine {
     const data = this.activeScene.nodes.find((node) => node.id === id);
     if (data?.mesh) this.updateMesh(id, { materialId });
     else if (data?.sprite) this.updateSprite(id, { materialId });
+  }
+
+  setModelScript(modelId: string, scriptId: string, attached: boolean): void {
+    const model = this.project.assets.models.find((item) => item.id === modelId);
+    const script = this.project.assets.scripts.find((item) => item.id === scriptId);
+    if (!model || !script) return;
+    this.pushHistory();
+    const current = new Set(model.scripts ?? []);
+    if (attached) current.add(scriptId);
+    else current.delete(scriptId);
+    model.scripts = Array.from(current);
+    this.emitAssets();
+    this.queueSave();
   }
 
   addScriptToNode(id: string, assetId: string): void {
@@ -2620,6 +2720,9 @@ export class GameEngine {
     this.project.assets.scripts = this.project.assets.scripts.filter((item) => item.id !== id);
     for (const node of this.activeScene.nodes) {
       node.scripts = node.scripts.filter((ref) => ref.assetId !== id);
+    }
+    for (const model of this.project.assets.models) {
+      model.scripts = (model.scripts ?? []).filter((scriptId) => scriptId !== id);
     }
     if (this.selectedAsset?.assetId === id) this.selectNode(null);
     this.emitAssets();
@@ -3085,6 +3188,7 @@ export class GameEngine {
     this.geometryCache.forEach((geometry) => geometry.dispose());
     this.geometryCache.clear();
     this.toonGradient.dispose();
+    this.atmosphere.dispose();
     if (this.rootGroup) this.disposeObjectTree(this.rootGroup);
     this.renderer.dispose();
   }

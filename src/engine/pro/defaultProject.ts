@@ -1,6 +1,8 @@
 import {
   DEFAULT_CAMERA,
   DEFAULT_LIGHT,
+  DEFAULT_SKY,
+  DEFAULT_WEATHER,
   DEFAULT_MATERIAL,
   uid,
   type LightKind,
@@ -85,6 +87,8 @@ const settings = (patch: Partial<SceneSettings>): SceneSettings => ({
   physicsDebug: false,
   physicsIterations: 10,
   cameraPreview: false,
+  sky: { ...DEFAULT_SKY },
+  weather: { ...DEFAULT_WEATHER },
   ...patch,
 });
 

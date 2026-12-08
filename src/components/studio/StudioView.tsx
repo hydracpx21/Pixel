@@ -11,6 +11,9 @@ import type {
   PhysicsInfo,
   RenderSettings,
   SceneSettings,
+  SkySettings,
+  WeatherMode,
+  WeatherSettings,
 } from "../../engine/pro/types";
 import type { AssetFolderView, StatsView, StudioSelection, TreeViewNode } from "./viewTypes";
 import { toTree } from "./viewTypes";
@@ -166,6 +169,14 @@ export function StudioView({ project, onExit }: StudioViewProps) {
   const [panels, setPanels] = useState(() => {
     const compactViewport = isCompactViewport();
     return { left: !compactViewport, right: !compactViewport, dock: false };
+  });
+  const [panelSizes, setPanelSizes] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem("pixel_studio_layout_v1") || "{}") as Partial<{ left: number; right: number; dock: number }>;
+      return { left: Math.min(520, Math.max(220, saved.left ?? 300)), right: Math.min(520, Math.max(220, saved.right ?? 300)), dock: Math.min(520, Math.max(160, saved.dock ?? 288)) };
+    } catch {
+      return { left: 300, right: 300, dock: 288 };
+    }
   });
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(["root"]));
   const [menuOpen, setMenuOpen] = useState<string | null>(null);
@@ -335,6 +346,45 @@ export function StudioView({ project, onExit }: StudioViewProps) {
     query.addEventListener("change", apply);
     return () => query.removeEventListener("change", apply);
   }, []);
+
+  useEffect(() => {
+    localStorage.setItem("pixel_studio_layout_v1", JSON.stringify(panelSizes));
+  }, [panelSizes]);
+
+  const beginPanelResize = (side: "left" | "right", event: { clientX: number; preventDefault: () => void }) => {
+    event.preventDefault();
+    const startX = event.clientX;
+    const start = panelSizes[side];
+    document.body.classList.add("is-resizing-panels");
+    const move = (moveEvent: PointerEvent) => {
+      const delta = side === "left" ? moveEvent.clientX - startX : startX - moveEvent.clientX;
+      setPanelSizes((current) => ({ ...current, [side]: Math.min(520, Math.max(220, start + delta)) }));
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      document.body.classList.remove("is-resizing-panels");
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+
+  const beginDockResize = (event: { clientY: number; preventDefault: () => void }) => {
+    event.preventDefault();
+    const startY = event.clientY;
+    const start = panelSizes.dock;
+    document.body.classList.add("is-resizing-panels");
+    const move = (moveEvent: PointerEvent) => {
+      setPanelSizes((current) => ({ ...current, dock: Math.min(520, Math.max(160, start + startY - moveEvent.clientY)) }));
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      document.body.classList.remove("is-resizing-panels");
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
 
   const togglePanel = (panel: "left" | "right" | "dock") => {
     setPanels((current) => {
@@ -538,7 +588,7 @@ export function StudioView({ project, onExit }: StudioViewProps) {
         <div className="studio-mobile-scrim" onClick={() => setPanels({ left: false, right: false, dock: false })} />
       ) : null}
 
-      <div className="studio__main" style={{ gridTemplateColumns: compact ? "minmax(0, 1fr)" : `${panels.left ? 300 : 0}px minmax(0, 1fr) ${panels.right ? 300 : 0}px` }}>
+      <div className="studio__main" style={{ gridTemplateColumns: compact ? "minmax(0, 1fr)" : `${panels.left ? panelSizes.left : 0}px minmax(0, 1fr) ${panels.right ? panelSizes.right : 0}px` }}>
         {panels.left ? (
           <div className="studio__left">
             {tree ? (
@@ -555,6 +605,7 @@ export function StudioView({ project, onExit }: StudioViewProps) {
                 workspace={workspace}
               />
             ) : null}
+            <div className="panel-resizer panel-resizer--right" onPointerDown={(event) => beginPanelResize("left", event)} />
           </div>
         ) : null}
 
@@ -659,6 +710,7 @@ export function StudioView({ project, onExit }: StudioViewProps) {
               onClose={() => togglePanel("right")}
               onOpenSettings={() => setDialog("settings")}
             />
+            <div className="panel-resizer panel-resizer--left" onPointerDown={(event) => beginPanelResize("right", event)} />
           </div>
         ) : null}
       </div>
@@ -690,6 +742,8 @@ export function StudioView({ project, onExit }: StudioViewProps) {
         onRefresh={refresh}
         onNotify={notify}
         onModelFiles={(files) => setModelFiles(files)}
+        height={panelSizes.dock}
+        onResizeStart={beginDockResize}
       />
 
       {menuOpen || moreMenu ? <div className="menu-scrim" onClick={() => { setMenuOpen(null); setMoreMenu(false); }} /> : null}
@@ -748,6 +802,30 @@ export function StudioView({ project, onExit }: StudioViewProps) {
   );
 }
 
+const SKY_PRESET_LABELS = { amanhecer: "Amanhecer", meiodia: "Meio-dia", entardecer: "Entardecer", noite: "Noite", tempestade: "Tempestade" } as const;
+
+function formatSkyTime(time: number): string {
+  const hours = Math.floor(time) % 24;
+  const minutes = Math.round((time - Math.floor(time)) * 60);
+  return `${String(hours).padStart(2, "0")}:${String(minutes === 60 ? 0 : minutes).padStart(2, "0")}`;
+}
+
+function applySkyPreset(
+  preset: keyof typeof SKY_PRESET_LABELS,
+  scene: SceneSettings,
+  setScene: (patch: Partial<SceneSettings>) => void,
+): void {
+  const presets: Record<keyof typeof SKY_PRESET_LABELS, { sky: Partial<SkySettings>; weather: Partial<WeatherSettings> }> = {
+    amanhecer: { sky: { timeOfDay: 6.2, zenithColor: "#345a8a", horizonColor: "#f0b48c", sunColor: "#ffd0a0", haze: 0.42, cloudCoverage: 0.38 }, weather: { mode: "clear", intensity: 0.35 } },
+    meiodia: { sky: { timeOfDay: 12, zenithColor: "#1e5fa8", horizonColor: "#b9d8ee", sunColor: "#fff2cf", haze: 0.22, cloudCoverage: 0.42 }, weather: { mode: "clear", intensity: 0.4 } },
+    entardecer: { sky: { timeOfDay: 18.1, zenithColor: "#28395f", horizonColor: "#ef8b5b", sunColor: "#ff9d5c", haze: 0.38, cloudCoverage: 0.5 }, weather: { mode: "clear", intensity: 0.45 } },
+    noite: { sky: { timeOfDay: 0.5, zenithColor: "#030816", horizonColor: "#18233b", groundColor: "#080b12", sunColor: "#9fb6ff", moonColor: "#dce6ff", moonIntensity: 0.8, starIntensity: 1.5, haze: 0.12, cloudCoverage: 0.06, cloudDensity: 0.5 }, weather: { mode: "clear", intensity: 0.2 } },
+    tempestade: { sky: { timeOfDay: 15.5, zenithColor: "#202b38", horizonColor: "#596a78", sunColor: "#aab5c2", cloudColor: "#aab5c2", cloudShadowColor: "#6b7887", cloudCoverage: 0.58, cloudDensity: 1.25, cloudSpeed: 1.8, haze: 0.5 }, weather: { mode: "storm", intensity: 1.15, wind: 1.8, lightning: true } },
+  };
+  const selected = presets[preset];
+  setScene({ sky: { ...scene.sky, ...selected.sky }, weather: { ...scene.weather, ...selected.weather } });
+}
+
 function SettingsDialog({ engine, scene, render, onRefresh }: { engine: GameEngine | null; scene: SceneSettings | null; render: RenderSettings | null; onRefresh: () => void }) {
   if (!engine || !scene || !render) return <p className="panel-empty">Carregando...</p>;
   const setScene = (patch: Partial<SceneSettings>) => { engine.setSceneSettings(patch); onRefresh(); };
@@ -776,6 +854,58 @@ function SettingsDialog({ engine, scene, render, onRefresh }: { engine: GameEngi
         </> : null}
         <div className="prop-row"><span>Grade</span><button type="button" role="switch" aria-checked={scene.gridVisible} className={`toggle toggle--sm${scene.gridVisible ? " is-on" : ""}`} onClick={() => setScene({ gridVisible: !scene.gridVisible })}><span className="toggle__thumb" /></button></div>
         <div className="prop-row"><span>Tamanho / divisões</span><div className="inline-actions"><input type="number" className="plain-number" value={scene.gridSize} onChange={(event) => setScene({ gridSize: Number(event.target.value) })} /><input type="number" className="plain-number" value={scene.gridDivisions} onChange={(event) => setScene({ gridDivisions: Number(event.target.value) })} /></div></div>
+      </section>
+      <section className="settings-wide">
+        <h3>Atmosfera 3D</h3>
+        <div className="sky-controls">
+          <div className="sky-group">
+            <h4>Céu e ciclo</h4>
+            <div className="prop-row"><span>Atmosfera</span><button type="button" role="switch" aria-checked={scene.sky.enabled} className={`toggle toggle--sm${scene.sky.enabled ? " is-on" : ""}`} onClick={() => setScene({ sky: { ...scene.sky, enabled: !scene.sky.enabled } })}><span className="toggle__thumb" /></button></div>
+            <div className="prop-row"><span>Hora</span><div className="sky-inline"><input className="sky-range" type="range" min={0} max={24} step={0.05} value={scene.sky.timeOfDay} onChange={(event) => setScene({ sky: { ...scene.sky, timeOfDay: Number(event.target.value) } })} /><code>{formatSkyTime(scene.sky.timeOfDay)}</code></div></div>
+            <div className="prop-row"><span>Ciclo automático</span><button type="button" role="switch" aria-checked={scene.sky.autoCycle} className={`toggle toggle--sm${scene.sky.autoCycle ? " is-on" : ""}`} onClick={() => setScene({ sky: { ...scene.sky, autoCycle: !scene.sky.autoCycle } })}><span className="toggle__thumb" /></button></div>
+            <div className="prop-row"><span>Velocidade do ciclo</span><input type="number" className="plain-number" min={0} max={8} step={0.1} value={scene.sky.cycleSpeed} onChange={(event) => setScene({ sky: { ...scene.sky, cycleSpeed: Number(event.target.value) } })} /></div>
+            <div className="prop-row"><span>Intensidade do sol</span><input type="number" className="plain-number" min={0} max={5} step={0.05} value={scene.sky.sunIntensity} onChange={(event) => setScene({ sky: { ...scene.sky, sunIntensity: Number(event.target.value) } })} /></div>
+            <div className="prop-row"><span>Intensidade da lua</span><input type="number" className="plain-number" min={0} max={3} step={0.05} value={scene.sky.moonIntensity} onChange={(event) => setScene({ sky: { ...scene.sky, moonIntensity: Number(event.target.value) } })} /></div>
+            <div className="prop-row"><span>Estrelas</span><input type="number" className="plain-number" min={0} max={3} step={0.05} value={scene.sky.starIntensity} onChange={(event) => setScene({ sky: { ...scene.sky, starIntensity: Number(event.target.value) } })} /></div>
+            <div className="prop-row"><span>Luz atmosférica</span><input type="number" className="plain-number" min={0} max={3} step={0.05} value={scene.sky.ambientIntensity} onChange={(event) => setScene({ sky: { ...scene.sky, ambientIntensity: Number(event.target.value) } })} /></div>
+            <div className="prop-row"><span>Neblina / horizonte</span><input type="number" className="plain-number" min={0} max={1} step={0.01} value={scene.sky.haze} onChange={(event) => setScene({ sky: { ...scene.sky, haze: Number(event.target.value) } })} /></div>
+          </div>
+
+          <div className="sky-group">
+            <h4>Cores</h4>
+            {([
+              ["Zênite", "zenithColor"], ["Horizonte", "horizonColor"], ["Solo", "groundColor"],
+              ["Sol", "sunColor"], ["Lua", "moonColor"], ["Nuvens", "cloudColor"], ["Sombra das nuvens", "cloudShadowColor"],
+            ] as Array<[string, keyof SkySettings]>).map(([label, key]) => (
+              <div className="prop-row" key={key}><span>{label}</span><div className="color-field"><input type="color" value={String(scene.sky[key])} onChange={(event) => setScene({ sky: { ...scene.sky, [key]: event.target.value } })} /><code>{String(scene.sky[key]).toUpperCase()}</code></div></div>
+            ))}
+          </div>
+
+          <div className="sky-group">
+            <h4>Nuvens volumétricas</h4>
+            <div className="prop-row"><span>Cobertura</span><div className="sky-inline"><input className="sky-range" type="range" min={0} max={1} step={0.01} value={scene.sky.cloudCoverage} onChange={(event) => setScene({ sky: { ...scene.sky, cloudCoverage: Number(event.target.value) } })} /><code>{Math.round(scene.sky.cloudCoverage * 100)}%</code></div></div>
+            <div className="prop-row"><span>Densidade</span><input type="number" className="plain-number" min={0} max={3} step={0.05} value={scene.sky.cloudDensity} onChange={(event) => setScene({ sky: { ...scene.sky, cloudDensity: Number(event.target.value) } })} /></div>
+            <div className="prop-row"><span>Velocidade</span><input type="number" className="plain-number" min={0} max={5} step={0.05} value={scene.sky.cloudSpeed} onChange={(event) => setScene({ sky: { ...scene.sky, cloudSpeed: Number(event.target.value) } })} /></div>
+            <div className="prop-row"><span>Escala</span><input type="number" className="plain-number" min={0.001} max={0.08} step={0.001} value={scene.sky.cloudScale} onChange={(event) => setScene({ sky: { ...scene.sky, cloudScale: Number(event.target.value) } })} /></div>
+            <div className="prop-row"><span>Altitude</span><input type="number" className="plain-number" min={20} max={400} step={1} value={scene.sky.cloudHeight} onChange={(event) => setScene({ sky: { ...scene.sky, cloudHeight: Number(event.target.value) } })} /></div>
+            <div className="prop-row"><span>Espessura</span><input type="number" className="plain-number" min={2} max={180} step={1} value={scene.sky.cloudThickness} onChange={(event) => setScene({ sky: { ...scene.sky, cloudThickness: Number(event.target.value) } })} /></div>
+          </div>
+
+          <div className="sky-group">
+            <h4>Clima</h4>
+            <div className="prop-row"><span>Modo</span><select className="prop-select" value={scene.weather.mode} onChange={(event) => setScene({ weather: { ...scene.weather, mode: event.target.value as WeatherMode } })}>
+              <option value="clear">Limpo</option><option value="cloudy">Nublado</option><option value="rain">Chuva</option><option value="snow">Neve</option><option value="storm">Tempestade</option>
+            </select></div>
+            <div className="prop-row"><span>Intensidade</span><div className="sky-inline"><input className="sky-range" type="range" min={0} max={1.5} step={0.01} value={scene.weather.intensity} onChange={(event) => setScene({ weather: { ...scene.weather, intensity: Number(event.target.value) } })} /><code>{Math.round(scene.weather.intensity * 100)}%</code></div></div>
+            <div className="prop-row"><span>Vento</span><input type="number" className="plain-number" min={0} max={3} step={0.05} value={scene.weather.wind} onChange={(event) => setScene({ weather: { ...scene.weather, wind: Number(event.target.value) } })} /></div>
+            <div className="prop-row"><span>Relâmpagos</span><button type="button" role="switch" aria-checked={scene.weather.lightning} className={`toggle toggle--sm${scene.weather.lightning ? " is-on" : ""}`} onClick={() => setScene({ weather: { ...scene.weather, lightning: !scene.weather.lightning } })}><span className="toggle__thumb" /></button></div>
+            <div className="sky-presets">
+              {(["amanhecer", "meiodia", "entardecer", "noite", "tempestade"] as const).map((preset) => (
+                <button key={preset} type="button" className="ghost-btn" onClick={() => applySkyPreset(preset, scene, setScene)}>{SKY_PRESET_LABELS[preset]}</button>
+              ))}
+            </div>
+          </div>
+        </div>
       </section>
       <section>
         <h3>Física</h3>

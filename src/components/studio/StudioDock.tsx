@@ -93,10 +93,12 @@ interface StudioDockProps {
   onRefresh: () => void;
   onNotify: (message: string) => void;
   onModelFiles?: (files: File[]) => void;
+  height?: number;
+  onResizeStart?: (event: { clientY: number; preventDefault: () => void }) => void;
 }
 
 export function StudioDock({
-  open, status, tone, tab, onTab, onClose, engine, assets, logs, animations, selection, stats, playing, paused, physics, sceneSettings, onRefresh, onNotify, onModelFiles,
+  open, status, tone, tab, onTab, onClose, engine, assets, logs, animations, selection, stats, playing, paused, physics, sceneSettings, onRefresh, onNotify, onModelFiles, height, onResizeStart,
 }: StudioDockProps) {
   const [folderId, setFolderId] = useState<string | null>(null);
   const [command, setCommand] = useState("");
@@ -142,7 +144,8 @@ export function StudioDock({
   };
 
   return (
-    <section className={`studio-dock${open ? "" : " studio-dock--closed"}`}>
+    <section className={`studio-dock${open ? "" : " studio-dock--closed"}`} style={open && height ? { height } : undefined}>
+      {open && onResizeStart ? <div className="studio-dock__resizer" onPointerDown={onResizeStart} /> : null}
       <header className="studio-dock__tabs">
         <div className="studio-dock__tablist" role="tablist" aria-label="Painéis inferiores">
           {TABS.map((item) => (

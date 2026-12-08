@@ -578,6 +578,28 @@ function AssetInspector({ selection, engine, locked, lastNodeId, onRefresh }: { 
           {model.animations && model.animations.length > 0 ? <div className="prop-row"><span>Animações</span><code className="prop-code">{model.animations.join(", ")}</code></div> : null}
           <Action onClick={() => apply(() => { engine.addModelNode(selection.id); })}>Criar nó com este modelo</Action>
         </Section>
+        <Section title="Scripts do modelo" defaultOpen={Boolean(model.scripts?.length)}>
+          <p className="panel-empty">Scripts anexados aqui são copiados para cada nó criado com este modelo.</p>
+          {(model.scripts ?? []).map((scriptId) => {
+            const script = assets.scripts.find((item) => item.id === scriptId);
+            if (!script) return null;
+            return (
+              <div key={scriptId} className="prop-row">
+                <span>{script.name}</span>
+                <button type="button" className="panel-close" onClick={() => apply(() => engine.setModelScript(model.id, scriptId, false))} aria-label="Remover script"><IconTrash size={13} /></button>
+              </div>
+            );
+          })}
+          {assets.scripts.some((script) => !(model.scripts ?? []).includes(script.id)) ? (
+            <div className="prop-row">
+              <span>Adicionar</span>
+              <select className="prop-select" value="" onChange={(event) => { if (event.target.value) apply(() => engine.setModelScript(model.id, event.target.value, true)); }}>
+                <option value="">Selecionar script...</option>
+                {assets.scripts.filter((script) => !(model.scripts ?? []).includes(script.id)).map((script) => <option key={script.id} value={script.id}>{script.name}</option>)}
+              </select>
+            </div>
+          ) : null}
+        </Section>
         <Section title="Avançado" defaultOpen={false}><Action danger onClick={() => apply(() => engine.deleteModel(selection.id))}>Excluir modelo</Action></Section>
       </>
     );
