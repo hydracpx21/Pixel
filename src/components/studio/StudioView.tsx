@@ -66,6 +66,7 @@ const ADD_ITEMS: Array<{ primitive: Parameters<GameEngine["addPrimitive"]>[0]; l
   { primitive: "torus", label: "Toro" },
   { primitive: "capsule", label: "Cápsula" },
   { primitive: "octahedron", label: "Octaedro" },
+  { primitive: "terrain", label: "Terreno" },
 ];
 
 function toFolders(assets: AssetCollection): AssetFolderView[] {
@@ -876,7 +877,7 @@ export function StudioView({ project, onExit, onNewProject, onThumbnail }: Studi
         <div className="studio-workspaces" role="tablist" aria-label="Workspaces">
           <button type="button" role="tab" aria-selected={workspace === "2d"} className={workspace === "2d" ? "is-active" : ""} onClick={() => { engine()?.setWorkspace("2d"); refresh(); }}><IconGrid size={16} /><span>UI</span></button>
           <button type="button" role="tab" aria-selected={workspace === "3d"} className={workspace === "3d" ? "is-active" : ""} onClick={() => { engine()?.setWorkspace("3d"); refresh(); }}><IconCube size={16} /><span>3D</span></button>
-          <button type="button" role="tab" onClick={() => { setPanels((current) => ({ ...current, dock: true })); setDockTab("shader"); }}><IconCode size={16} /><span>Script</span></button>
+          <button type="button" role="tab" onClick={() => { setPanels((current) => ({ ...current, dock: true })); setDockTab("scripts"); }}><IconCode size={16} /><span>Scripts</span></button>
           <button type="button" role="tab" aria-selected={playing} className={playing ? "is-active" : ""} onClick={() => { engine()?.play(); refresh(); }}><IconMonitor size={16} /><span>Jogo</span></button>
         </div>
         <div className="studio-menubar__transport">

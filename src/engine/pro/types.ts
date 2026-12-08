@@ -21,6 +21,7 @@ export type PrimitiveKind =
   | "torus"
   | "capsule"
   | "octahedron"
+  | "terrain"
   | "model";
 
 export type LightKind = "ambient" | "directional" | "point" | "spot";
@@ -95,6 +96,14 @@ export interface UIComponent {
   frames: string[];
   shape: "rect" | "ellipse";
   opacity: number;
+}
+
+export interface TerrainComponent {
+  size: number;
+  segments: number;
+  height: number;
+  roughness: number;
+  seed: number;
 }
 
 export interface MeshComponent {
@@ -190,6 +199,7 @@ export interface NodeData {
     scale: [number, number, number];
   };
   mesh?: MeshComponent;
+  terrain?: TerrainComponent;
   light?: LightComponent;
   camera?: CameraComponent;
   sprite?: SpriteComponent;
@@ -585,26 +595,31 @@ export interface PhysicsInfo {
   collisions: number;
 }
 
+export interface ScriptNodeHandle {
+  id: string;
+  name: string;
+  position: [number, number, number];
+  rotation: [number, number, number];
+  scale: [number, number, number];
+  visible: boolean;
+  setPosition: (x: number, y: number, z: number) => void;
+  setRotation: (x: number, y: number, z: number) => void;
+  setScale: (x: number, y: number, z: number) => void;
+  translate: (x: number, y: number, z: number) => void;
+  setVisible: (visible: boolean) => void;
+  lookAt: (x: number, y: number, z: number) => void;
+}
+
 export interface ScriptApi {
-  node: {
-    id: string;
-    name: string;
-    position: [number, number, number];
-    rotation: [number, number, number];
-    scale: [number, number, number];
-    visible: boolean;
-    setPosition: (x: number, y: number, z: number) => void;
-    setRotation: (x: number, y: number, z: number) => void;
-    setScale: (x: number, y: number, z: number) => void;
-    translate: (x: number, y: number, z: number) => void;
-    setVisible: (visible: boolean) => void;
-  };
+  node: ScriptNodeHandle;
   input: {
     isDown: (code: string) => boolean;
     justPressed: (code: string) => boolean;
+    axis: (negative: string, positive: string) => number;
   };
   scene: {
     find: (name: string) => { id: string; name: string } | null;
+    get: (nameOrId: string) => ScriptNodeHandle | null;
     nodeCount: () => number;
     spawn: (primitive: PrimitiveKind, position?: [number, number, number]) => string;
   };
@@ -696,6 +711,14 @@ export const DEFAULT_BODY: BodyComponent = {
   angularDamping: 0.1,
   debug: true,
   offsetY: 0,
+};
+
+export const DEFAULT_TERRAIN: TerrainComponent = {
+  size: 40,
+  segments: 64,
+  height: 6,
+  roughness: 0.55,
+  seed: 1,
 };
 
 export const DEFAULT_LIGHT: LightComponent = {

@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import type { GameEngine } from "../../engine/pro/GameEngine";
 import {
   DEFAULT_BODY,
+  DEFAULT_TERRAIN,
   type MaterialAsset,
   type ModelAsset,
   type ShaderAsset,
@@ -405,8 +406,93 @@ function ToggleRow({ label, value, onChange }: { label: string; value: boolean; 
   return <div className="prop-row"><span>{label}</span><button type="button" role="switch" aria-checked={value} className={`toggle toggle--sm${value ? " is-on" : ""}`} onClick={() => onChange(!value)}><span className="toggle__thumb" /></button></div>;
 }
 
-function SelectRow({ label, value, options, onChange }: { label: string; value: string; options: Array<{ value: string; label: string }>; onChange: (value: string) => void }) {
-  return <div className="prop-row"><span>{label}</span><select className="prop-select" value={value} onChange={(event) => onChange(event.target.value)}>{options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></div>;
+interface SelectOption {
+  value: string;
+  label: string;
+  color?: string;
+  hint?: string;
+}
+
+function SelectRow({ label, value, options, onChange }: { label: string; value: string; options: SelectOption[]; onChange: (value: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [menuStyle, setMenuStyle] = useState<{ left: number; top?: number; bottom?: number; width: number; maxHeight: number } | null>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const selected = options.find((option) => option.value === value) ?? options[0];
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setMenuStyle(null);
+      return;
+    }
+    const update = () => {
+      const button = buttonRef.current;
+      if (!button) return;
+      const rect = button.getBoundingClientRect();
+      const margin = 8;
+      const gap = 4;
+      const width = Math.max(190, Math.min(320, rect.width));
+      const spaceBelow = window.innerHeight - rect.bottom - margin - gap;
+      const spaceAbove = rect.top - margin - gap;
+      const openAbove = spaceBelow < 220 && spaceAbove > spaceBelow;
+      const maxHeight = Math.max(120, Math.min(340, openAbove ? spaceAbove : spaceBelow));
+      const left = Math.min(Math.max(margin, rect.left), window.innerWidth - width - margin);
+      setMenuStyle(openAbove
+        ? { left, bottom: window.innerHeight - rect.top + gap, width, maxHeight }
+        : { left, top: rect.bottom + gap, width, maxHeight });
+    };
+    update();
+    window.addEventListener("resize", update);
+    window.addEventListener("scroll", update, true);
+    return () => {
+      window.removeEventListener("resize", update);
+      window.removeEventListener("scroll", update, true);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (menuRef.current?.contains(target) || buttonRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  return (
+    <div className="prop-row">
+      <span>{label}</span>
+      <button ref={buttonRef} type="button" className={`select-field${open ? " is-open" : ""}`} onClick={() => setOpen((current) => !current)} aria-haspopup="listbox" aria-expanded={open}>
+        {selected?.color ? <i className="select-field__swatch" style={{ background: selected.color }} /> : null}
+        <span className="select-field__label">{selected?.label ?? "—"}</span>
+        <IconChevronDown size={13} className="select-field__chevron" />
+      </button>
+      {open && menuStyle ? createPortal(
+        <div ref={menuRef} className="select-popover" role="listbox" style={{ position: "fixed", left: menuStyle.left, top: menuStyle.top, bottom: menuStyle.bottom, width: menuStyle.width, maxHeight: menuStyle.maxHeight }}>
+          {options.map((option) => (
+            <button key={option.value} type="button" role="option" aria-selected={option.value === value} className={`select-popover__option${option.value === value ? " is-selected" : ""}`} onClick={() => { onChange(option.value); setOpen(false); }}>
+              {option.color ? <i className="select-popover__swatch" style={{ background: option.color }} /> : <span className="select-popover__swatch select-popover__swatch--empty" />}
+              <span className="select-popover__copy">
+                <span>{option.label}</span>
+                {option.hint ? <small>{option.hint}</small> : null}
+              </span>
+              {option.value === value ? <IconCheck size={14} className="select-popover__check" /> : null}
+            </button>
+          ))}
+        </div>,
+        document.body,
+      ) : null}
+    </div>
+  );
 }
 
 function TextArea({ label, value, onChange, rows = 8 }: { label: string; value: string; onChange: (value: string) => void; rows?: number }) {
@@ -573,7 +659,7 @@ function NodeInspector({
           <SelectRow label="Forma" value={mesh.primitive} options={[
             { value: "box", label: "Cubo" }, { value: "sphere", label: "Esfera" }, { value: "plane", label: "Plano" },
             { value: "cylinder", label: "Cilindro" }, { value: "cone", label: "Cone" }, { value: "torus", label: "Toro" },
-            { value: "capsule", label: "Cápsula" }, { value: "octahedron", label: "Octaedro" }, { value: "model", label: "Modelo importado" },
+            { value: "capsule", label: "Cápsula" }, { value: "octahedron", label: "Octaedro" }, { value: "terrain", label: "Terreno" }, { value: "model", label: "Modelo importado" },
           ]} onChange={(value) => update((current, id) => current.updateMesh(id, { primitive: value as typeof mesh.primitive, modelAssetId: value === "model" ? mesh.modelAssetId : null }))} />
           {mesh.primitive === "model" ? <>
             <SelectRow label="Modelo" value={mesh.modelAssetId ?? ""} options={[{ value: "", label: "Nenhum" }, ...(assets?.models ?? []).map((model) => ({ value: model.id, label: model.name }))]} onChange={(value) => update((current, id) => current.updateMesh(id, { modelAssetId: value || null }))} />
@@ -588,15 +674,26 @@ function NodeInspector({
               return <div className="prop-row"><span>Dimensões</span><code className="prop-code">{model.dimensions.map((value) => value.toFixed(3)).join(" × ")}</code></div>;
             })()}
           </> : null}
-          <SelectRow label="Material" value={mesh.materialId ?? ""} options={[{ value: "", label: "Padrão" }, ...materials.map((material) => ({ value: material.id, label: material.name }))]} onChange={(value) => update((current, id) => current.setNodeMaterial(id, value || null))} />
+          <SelectRow label="Material" value={mesh.materialId ?? ""} options={[{ value: "", label: "Padrão" }, ...materials.map((material) => ({ value: material.id, label: material.name, color: material.color, hint: material.kind.toUpperCase() }))]} onChange={(value) => update((current, id) => current.setNodeMaterial(id, value || null))} />
           <ToggleRow label="Projeta sombra" value={mesh.castShadow} onChange={(value) => update((current, id) => current.updateMesh(id, { castShadow: value }))} />
           <ToggleRow label="Recebe sombra" value={mesh.receiveShadow} onChange={(value) => update((current, id) => current.updateMesh(id, { receiveShadow: value }))} />
           <Action onClick={() => update((current, id) => current.updateBody(id, { enabled: true, type: node.body?.type ?? "static", shape: "box" }))}>{node.body?.enabled ? "Recalcular colisor da malha" : "Adicionar colisão à malha"}</Action>
         </Section>
       ) : null}
+      {node.terrain && show("Terreno") ? (
+        <Section title="Terreno" defaultOpen>
+          <NumberRow label="Tamanho" value={node.terrain.size} min={2} max={5000} step={1} onChange={(value) => update((current, id) => current.updateTerrain(id, { size: value }))} />
+          <NumberRow label="Divisões" value={node.terrain.segments} min={4} max={256} step={1} onChange={(value) => update((current, id) => current.updateTerrain(id, { segments: value }))} />
+          <NumberRow label="Altura" value={node.terrain.height} min={0} max={500} step={0.5} slider onChange={(value) => update((current, id) => current.updateTerrain(id, { height: value }))} />
+          <NumberRow label="Rugosidade" value={node.terrain.roughness} min={0.05} max={1} step={0.05} slider onChange={(value) => update((current, id) => current.updateTerrain(id, { roughness: value }))} />
+          <NumberRow label="Semente" value={node.terrain.seed} min={1} max={9999} step={1} onChange={(value) => update((current, id) => current.updateTerrain(id, { seed: value }))} />
+          <Action onClick={() => update((current, id) => current.updateTerrain(id, { seed: Math.floor(Math.random() * 9999) + 1 }))}>Gerar novo relevo</Action>
+          <Action onClick={() => update((current, id) => current.updateTerrain(id, { ...DEFAULT_TERRAIN }))}>Restaurar terreno padrão</Action>
+        </Section>
+      ) : null}
       {sprite && show("Sprite") ? (
         <Section title="Sprite">
-          <SelectRow label="Material" value={sprite.materialId ?? ""} options={[{ value: "", label: "Padrão" }, ...materials.map((material) => ({ value: material.id, label: material.name }))]} onChange={(value) => update((current, id) => current.setNodeMaterial(id, value || null))} />
+          <SelectRow label="Material" value={sprite.materialId ?? ""} options={[{ value: "", label: "Padrão" }, ...materials.map((material) => ({ value: material.id, label: material.name, color: material.color, hint: material.kind.toUpperCase() }))]} onChange={(value) => update((current, id) => current.setNodeMaterial(id, value || null))} />
           <NumberRow label="Largura" value={sprite.width} step={0.1} onChange={(value) => update((current, id) => current.updateSprite(id, { width: Math.max(0.01, value) }))} />
           <NumberRow label="Altura" value={sprite.height} step={0.1} onChange={(value) => update((current, id) => current.updateSprite(id, { height: Math.max(0.01, value) }))} />
           <ToggleRow label="Inverter X" value={sprite.flipX} onChange={(value) => update((current, id) => current.updateSprite(id, { flipX: value }))} />

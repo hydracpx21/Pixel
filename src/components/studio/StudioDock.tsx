@@ -10,17 +10,20 @@ import { UI_RESOURCES } from "../../engine/pro/uiResources";
 import {
   IconChevronDown,
   IconChevronRight,
+  IconCheck,
   IconClose,
+  IconCode,
   IconCube,
   IconFilm,
   IconGrid,
   IconLayers,
   IconPlay,
   IconPlus,
+  IconSave,
   IconStop,
 } from "../icons";
 
-export type DockTab = "arquivos" | "cenas" | "plugins" | "materiais" | "console" | "depurador" | "animacao" | "shader" | "fisica" | "2d";
+export type DockTab = "arquivos" | "cenas" | "plugins" | "materiais" | "console" | "depurador" | "animacao" | "shader" | "scripts" | "fisica" | "2d";
 
 const TABS: Array<{ id: DockTab; label: string }> = [
   { id: "arquivos", label: "Explorador" },
@@ -31,6 +34,7 @@ const TABS: Array<{ id: DockTab; label: string }> = [
   { id: "materiais", label: "Materiais" },
   { id: "console", label: "Saída" },
   { id: "depurador", label: "Depurador" },
+  { id: "scripts", label: "Scripts" },
   { id: "shader", label: "Shaders" },
   { id: "fisica", label: "Física" },
 ];
@@ -185,6 +189,7 @@ export function StudioDock({
     if (id === "console") return <ConsolePanel engine={engine} logs={logs} />;
     if (id === "depurador") return <DebuggerPanel engine={engine} stats={stats} physics={physics} sceneSettings={sceneSettings} selection={selection} />;
     if (id === "shader") return <ShaderTab engine={engine} selection={selection} onRefresh={onRefresh} />;
+    if (id === "scripts") return <ScriptsPanel engine={engine} selection={selection} onRefresh={onRefresh} onNotify={onNotify} />;
     return <PhysicsTab engine={engine} physics={physics} settings={sceneSettings} playing={playing} paused={paused} onRefresh={onRefresh} />;
   };
 
@@ -354,6 +359,131 @@ function DebuggerPanel({ engine, stats, physics, sceneSettings, selection }: { e
           </>
         ) : <p className="panel-empty">Selecione um nó para inspecionar.</p>}
       </div>
+    </div>
+  );
+}
+
+function ScriptsPanel({ engine, selection, onRefresh, onNotify }: { engine: GameEngine | null; selection: StudioSelection | null; onRefresh: () => void; onNotify: (message: string) => void }) {
+  const scripts = engine?.getAssets().scripts ?? [];
+  const selectedAssetScript = selection?.kind === "asset" && selection.assetKind === "scripts" ? selection.id : null;
+  const [activeId, setActiveId] = useState<string | null>(selectedAssetScript);
+  const [draft, setDraft] = useState("");
+  const gutterRef = useRef<HTMLDivElement>(null);
+  const active = scripts.find((script) => script.id === activeId) ?? scripts[0];
+  const selectedNode = selection?.kind === "node" ? selection.node : null;
+  const selectedModelId = selectedNode?.mesh?.primitive === "model"
+    ? selectedNode.mesh.modelAssetId
+    : selection?.kind === "asset" && selection.assetKind === "models" ? selection.id : null;
+  const model = selectedModelId ? engine?.getAssets().models.find((item) => item.id === selectedModelId) : null;
+  const attachedToNode = Boolean(active && selectedNode?.scripts.some((ref) => ref.assetId === active.id));
+  const attachedToModel = Boolean(active && model?.scripts?.includes(active.id));
+
+  useEffect(() => {
+    if (selectedAssetScript) setActiveId(selectedAssetScript);
+  }, [selectedAssetScript]);
+
+  useEffect(() => {
+    setDraft(active?.code ?? "");
+  }, [active?.id, active?.code]);
+
+  const save = () => {
+    if (!active) return;
+    engine?.updateScriptAsset(active.id, { code: draft });
+    onRefresh();
+    onNotify("Script salvo");
+  };
+
+  const create = () => {
+    const id = engine?.createScript("script.js");
+    if (!id) return;
+    setActiveId(id);
+    onRefresh();
+    onNotify("Script criado");
+  };
+
+  const attachNode = () => {
+    if (!active || !selectedNode) return;
+    engine?.addScriptToNode(selectedNode.id, active.id);
+    onRefresh();
+    onNotify(`Script anexado a ${selectedNode.name}`);
+  };
+
+  const attachModel = () => {
+    if (!active || !selectedModelId) return;
+    engine?.setModelScript(selectedModelId, active.id, true);
+    if (selectedNode && !attachedToNode) engine?.addScriptToNode(selectedNode.id, active.id);
+    onRefresh();
+    onNotify("Script anexado ao modelo");
+  };
+
+  const removeNode = () => {
+    if (!active || !selectedNode) return;
+    engine?.removeScriptFromNode(selectedNode.id, active.id);
+    onRefresh();
+    onNotify("Script removido do nó");
+  };
+
+  const removeModel = () => {
+    if (!active || !selectedModelId) return;
+    engine?.setModelScript(selectedModelId, active.id, false);
+    if (selectedNode) engine?.removeScriptFromNode(selectedNode.id, active.id);
+    onRefresh();
+    onNotify("Script removido do modelo");
+  };
+
+  const lines = Math.max(1, draft.split("\n").length);
+  return (
+    <div className="scripts-editor">
+      <aside className="scripts-editor__list">
+        <div className="scripts-editor__list-head">
+          <strong>JavaScript</strong>
+          <button type="button" className="animation-action" onClick={create}><IconPlus size={12} /> Novo</button>
+        </div>
+        {scripts.length === 0 ? <p className="panel-empty">Nenhum script. Crie um para programar o jogo.</p> : null}
+        {scripts.map((script) => (
+          <button key={script.id} type="button" className={`scripts-editor__item${script.id === active?.id ? " is-active" : ""}`} onClick={() => setActiveId(script.id)}>
+            <IconCode size={13} />
+            <span>{script.name}</span>
+            <i className={script.compileError ? "is-error" : "is-ok"} />
+          </button>
+        ))}
+      </aside>
+      <section className="scripts-editor__main">
+        {active ? (
+          <>
+            <header className="scripts-editor__toolbar">
+              <div className="scripts-editor__title"><strong>{active.name}</strong><span className={active.compileError ? "is-error" : "is-ok"}>{active.compileError ? "Erro de sintaxe" : "Pronto"}</span></div>
+              <div className="scripts-editor__actions">
+                <button type="button" className="animation-action" onClick={save} title="Salvar script (Ctrl+S)"><IconSave size={12} /> Salvar</button>
+                <button type="button" className="animation-action" onClick={() => { engine?.play(); onRefresh(); }}><IconPlay size={12} /> Executar</button>
+                <button type="button" className="animation-action is-danger" onClick={() => { engine?.stop(); onRefresh(); }}><IconStop size={12} /> Parar</button>
+              </div>
+            </header>
+            <div className="scripts-editor__code">
+              <div ref={gutterRef} className="scripts-editor__gutter" aria-hidden="true">
+                {Array.from({ length: lines }, (_, index) => <span key={index}>{index + 1}</span>)}
+              </div>
+              <textarea
+                value={draft}
+                onChange={(event) => setDraft(event.target.value)}
+                onScroll={(event) => { if (gutterRef.current) gutterRef.current.scrollTop = event.currentTarget.scrollTop; }}
+                onBlur={save}
+                onKeyDown={(event) => { if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") { event.preventDefault(); save(); } }}
+                spellCheck={false}
+                aria-label="Código do script"
+              />
+            </div>
+            <footer className="scripts-editor__footer">
+              <span>{lines} linhas · JavaScript</span>
+              <div className="scripts-editor__attach">
+                {selectedNode ? <button type="button" className={`animation-action${attachedToNode ? " is-active" : ""}`} onClick={attachedToNode ? removeNode : attachNode}><IconCheck size={12} /> {attachedToNode ? "Remover do nó" : "Anexar ao nó"}</button> : <span>Selecione um nó para anexar.</span>}
+                {model ? <button type="button" className={`animation-action${attachedToModel ? " is-active" : ""}`} onClick={attachedToModel ? removeModel : attachModel}><IconCube size={12} /> {attachedToModel ? "Remover do modelo" : "Anexar ao modelo"}</button> : null}
+              </div>
+            </footer>
+            {active.compileError ? <pre className="shader-error">{active.compileError}</pre> : null}
+          </>
+        ) : <p className="panel-empty">Crie um script para começar a programar em JavaScript.</p>}
+      </section>
     </div>
   );
 }

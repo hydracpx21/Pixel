@@ -22,6 +22,7 @@ import {
   DEFAULT_SHADER_FRAGMENT,
   DEFAULT_SHADER_VERTEX,
   DEFAULT_SPRITE,
+  DEFAULT_TERRAIN,
   uid,
   type AnimationClip,
   type AnimTrack,
@@ -62,6 +63,7 @@ import {
   type ScriptAsset,
   type ShaderAsset,
   type SpriteComponent,
+  type TerrainComponent,
   type Stats,
   type TextureAsset,
   type TrackProperty,
@@ -180,6 +182,8 @@ export class GameEngine {
   private controls2D: OrbitControls;
   private transform: TransformControls;
   private transformHelper: THREE.Object3D;
+  private editorGizmos = new THREE.Group();
+  private editorIconTextures = new Map<string, THREE.Texture>();
   private rootGroup: THREE.Group | null = null;
   private records = new Map<string, NodeRecord>();
   private sceneAmbient: THREE.AmbientLight | null = null;
@@ -274,7 +278,7 @@ export class GameEngine {
     this.renderer.setPixelRatio(project.render.pixelRatio);
     this.applyRenderSettings(project.render);
 
-    this.editor3D = new THREE.PerspectiveCamera(48, 1, 0.1, 4000);
+    this.editor3D = new THREE.PerspectiveCamera(48, 1, 0.05, 30000);
     this.editor3D.position.set(5.5, 9, 30);
     this.editor3D.lookAt(5.5, 3.5, -4);
     this.editor2D = new THREE.OrthographicCamera(-10, 10, 7.5, -7.5, 0.1, 200);
@@ -285,8 +289,8 @@ export class GameEngine {
     this.controls3D.target.set(5.5, 4, 0);
     this.controls3D.enableDamping = true;
     this.controls3D.dampingFactor = 0.08;
-    this.controls3D.minDistance = 1;
-    this.controls3D.maxDistance = 200;
+    this.controls3D.minDistance = 0.05;
+    this.controls3D.maxDistance = 30000;
     this.controls3D.enabled = true;
 
     this.controls2D = new OrbitControls(this.editor2D, canvas);
@@ -323,6 +327,8 @@ export class GameEngine {
     this.grid2D = this.create2DGrid(24, 24);
     this.grid2D.position.z = -25;
     this.scene2D.add(this.grid2D);
+    this.editorGizmos.name = "EditorGizmos";
+    this.scene.add(this.editorGizmos);
 
     this.audioListener = new THREE.AudioListener();
     this.scene3D.add(this.audioListener);
@@ -466,6 +472,9 @@ export class GameEngine {
     this.scene3D.remove(this.transformHelper);
     this.scene2D.remove(this.transformHelper);
     this.scene.add(this.transformHelper);
+    this.scene3D.remove(this.editorGizmos);
+    this.scene2D.remove(this.editorGizmos);
+    this.scene.add(this.editorGizmos);
 
     const workspace = scene.workspace;
     this.controls3D.enabled = workspace === "3d";
@@ -601,6 +610,13 @@ export class GameEngine {
         this.log(`Modelo não definido em ${data.name}`, "warn");
       }
       return group;
+    }
+    if (component.primitive === "terrain") {
+      const terrain = data.terrain ?? DEFAULT_TERRAIN;
+      const mesh = new THREE.Mesh(this.terrainGeometry(terrain), material);
+      mesh.castShadow = component.castShadow;
+      mesh.receiveShadow = component.receiveShadow;
+      return mesh;
     }
     const geometry = this.geometryFor(component.primitive);
     const mesh = new THREE.Mesh(geometry, material);
@@ -1160,6 +1176,7 @@ export class GameEngine {
       this.records.forEach((record) => {
         if (record.helper) record.helper.updateMatrixWorld();
       });
+      this.syncEditorGizmos();
 
       const renderCamera = this.renderCamera();
       this.updateEditorGrid(renderCamera);
@@ -1575,6 +1592,147 @@ export class GameEngine {
     this.records.forEach((record) => this.removeHelper(record));
     this.transform.detach();
     this.callbacks.onSelection?.(this.getSelection());
+  }
+
+  private gizmoKind(data: NodeData): string | null {
+    if (data.type === "camera" || data.type === "light" || data.type === "audio" || data.type === "particles") return data.type;
+    if (data.type === "group" || data.type === "folder") {
+      const hasRenderable = this.activeScene.nodes.some((node) => {
+        if (node.type !== "mesh" && node.type !== "sprite" && node.type !== "ui") return false;
+        let cursor = node.parentId;
+        while (cursor) {
+          if (cursor === data.id) return true;
+          cursor = this.activeScene.nodes.find((item) => item.id === cursor)?.parentId ?? null;
+        }
+        return false;
+      });
+      return hasRenderable ? null : data.type;
+    }
+    return null;
+  }
+
+  private editorIconTexture(kind: string): THREE.Texture {
+    const cached = this.editorIconTextures.get(kind);
+    if (cached) return cached;
+    const size = 64;
+    const canvas = document.createElement("canvas");
+    canvas.width = size;
+    canvas.height = size;
+    const context = canvas.getContext("2d");
+    if (!context) return new THREE.CanvasTexture(canvas);
+    const colors: Record<string, string> = { camera: "#7dd3fc", light: "#fbbf24", audio: "#a78bfa", particles: "#f472b6", group: "#94a3b8", folder: "#94a3b8" };
+    const color = colors[kind] ?? "#94a3b8";
+    context.clearRect(0, 0, size, size);
+    context.fillStyle = "rgba(8, 13, 21, 0.9)";
+    context.strokeStyle = color;
+    context.lineWidth = 3;
+    context.beginPath();
+    context.roundRect(4, 4, 56, 56, 14);
+    context.fill();
+    context.stroke();
+    context.strokeStyle = color;
+    context.fillStyle = color;
+    context.lineWidth = 3;
+    context.lineCap = "round";
+    context.lineJoin = "round";
+    if (kind === "camera") {
+      context.strokeRect(18, 25, 22, 16);
+      context.beginPath();
+      context.moveTo(40, 29);
+      context.lineTo(48, 24);
+      context.lineTo(48, 42);
+      context.lineTo(40, 37);
+      context.stroke();
+      context.beginPath();
+      context.arc(29, 33, 5, 0, Math.PI * 2);
+      context.stroke();
+    } else if (kind === "light") {
+      context.beginPath();
+      context.arc(32, 32, 9, 0, Math.PI * 2);
+      context.fill();
+      for (let index = 0; index < 8; index += 1) {
+        const angle = (Math.PI * 2 * index) / 8;
+        context.beginPath();
+        context.moveTo(32 + Math.cos(angle) * 14, 32 + Math.sin(angle) * 14);
+        context.lineTo(32 + Math.cos(angle) * 20, 32 + Math.sin(angle) * 20);
+        context.stroke();
+      }
+    } else if (kind === "audio") {
+      context.beginPath();
+      context.moveTo(20, 27);
+      context.lineTo(28, 27);
+      context.lineTo(37, 20);
+      context.lineTo(37, 44);
+      context.lineTo(28, 37);
+      context.lineTo(20, 37);
+      context.closePath();
+      context.fill();
+      context.beginPath();
+      context.arc(40, 32, 8, -0.8, 0.8);
+      context.stroke();
+      context.beginPath();
+      context.arc(40, 32, 13, -0.7, 0.7);
+      context.stroke();
+    } else if (kind === "particles") {
+      for (const [x, y, r] of [[22, 24, 4], [38, 20, 3], [43, 39, 5], [25, 43, 3]] as Array<[number, number, number]>) {
+        context.beginPath();
+        context.arc(x, y, r, 0, Math.PI * 2);
+        context.fill();
+      }
+    } else {
+      context.beginPath();
+      context.moveTo(17, 24);
+      context.lineTo(28, 24);
+      context.lineTo(33, 29);
+      context.lineTo(47, 29);
+      context.lineTo(47, 44);
+      context.lineTo(17, 44);
+      context.closePath();
+      context.stroke();
+    }
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    this.editorIconTextures.set(kind, texture);
+    return texture;
+  }
+
+  private syncEditorGizmos(): void {
+    this.editorGizmos.visible = !this.playing && this.getWorkspace() === "3d";
+    if (!this.editorGizmos.visible) return;
+    const wanted = new Set<string>();
+    const position = new THREE.Vector3();
+    for (const data of this.activeScene.nodes) {
+      if (data.type === "root" || !data.visible) continue;
+      const kind = this.gizmoKind(data);
+      if (!kind) continue;
+      const record = this.records.get(data.id);
+      if (!record) continue;
+      wanted.add(data.id);
+      let sprite = this.editorGizmos.getObjectByName(`gizmo:${data.id}`) as THREE.Sprite | null;
+      if (!sprite) {
+        sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+          map: this.editorIconTexture(kind),
+          transparent: true,
+          depthTest: false,
+          depthWrite: false,
+          sizeAttenuation: false,
+        }));
+        sprite.name = `gizmo:${data.id}`;
+        sprite.renderOrder = 1000;
+        sprite.scale.set(0.024, 0.024, 1);
+        sprite.raycast = () => undefined;
+        this.editorGizmos.add(sprite);
+      }
+      record.object.getWorldPosition(position);
+      sprite.position.copy(position);
+    }
+    for (const child of [...this.editorGizmos.children]) {
+      const id = child.name.startsWith("gizmo:") ? child.name.slice(6) : "";
+      if (!wanted.has(id)) {
+        this.editorGizmos.remove(child);
+        if (child instanceof THREE.Sprite) child.material.dispose();
+      }
+    }
   }
 
   private createHelper(record: NodeRecord): THREE.Object3D | null {
@@ -2859,46 +3017,54 @@ export class GameEngine {
     const data = this.activeScene.nodes.find((node) => node.id === nodeId);
     const engine = this;
     const record = this.records.get(nodeId);
-    return {
-      node: {
-        id: nodeId,
-        name: data?.name ?? nodeId,
-        get position() {
-          return [object.position.x, object.position.y, object.position.z] as [number, number, number];
-        },
-        get rotation() {
-          return [object.rotation.x / DEG, object.rotation.y / DEG, object.rotation.z / DEG] as [
-            number,
-            number,
-            number,
-          ];
-        },
-        get scale() {
-          return [object.scale.x, object.scale.y, object.scale.z] as [number, number, number];
-        },
-        get visible() {
-          return object.visible;
-        },
-        setPosition: (x, y, z) => object.position.set(x, y, z),
-        setRotation: (x, y, z) => object.rotation.set(x * DEG, y * DEG, z * DEG),
-        setScale: (x, y, z) => object.scale.set(x, y, z),
-        translate: (x, y, z) => {
-          object.position.x += x;
-          object.position.y += y;
-          object.position.z += z;
-        },
-        setVisible: (visible) => {
-          object.visible = visible;
-        },
+    const makeNode = (nodeData: NodeData | undefined, target: THREE.Object3D): ScriptApi["node"] => ({
+      id: nodeData?.id ?? nodeId,
+      name: nodeData?.name ?? nodeId,
+      get position() {
+        return [target.position.x, target.position.y, target.position.z] as [number, number, number];
       },
+      get rotation() {
+        return [target.rotation.x / DEG, target.rotation.y / DEG, target.rotation.z / DEG] as [
+          number,
+          number,
+          number,
+        ];
+      },
+      get scale() {
+        return [target.scale.x, target.scale.y, target.scale.z] as [number, number, number];
+      },
+      get visible() {
+        return target.visible;
+      },
+      setPosition: (x, y, z) => target.position.set(x, y, z),
+      setRotation: (x, y, z) => target.rotation.set(x * DEG, y * DEG, z * DEG),
+      setScale: (x, y, z) => target.scale.set(x, y, z),
+      translate: (x, y, z) => {
+        target.position.x += x;
+        target.position.y += y;
+        target.position.z += z;
+      },
+      setVisible: (visible) => {
+        target.visible = visible;
+      },
+      lookAt: (x, y, z) => target.lookAt(x, y, z),
+    });
+    return {
+      node: makeNode(data, object),
       input: {
         isDown: (code) => this.inputs.has(code),
         justPressed: (code) => this.pressed.has(code),
+        axis: (negative, positive) => (this.inputs.has(positive) ? 1 : 0) - (this.inputs.has(negative) ? 1 : 0),
       },
       scene: {
         find: (name) => {
           const found = this.activeScene.nodes.find((node) => node.name === name);
           return found ? { id: found.id, name: found.name } : null;
+        },
+        get: (nameOrId) => {
+          const found = this.activeScene.nodes.find((node) => node.id === nameOrId || node.name === nameOrId);
+          const foundRecord = found ? this.records.get(found.id) : null;
+          return found && foundRecord ? makeNode(found, foundRecord.object) : null;
         },
         nodeCount: () => this.activeScene.nodes.length,
         spawn: (primitive, position) => {
@@ -3079,6 +3245,7 @@ export class GameEngine {
     hide(this.grid3D.mesh);
     hide(this.grid2D);
     hide(this.transformHelper);
+    hide(this.editorGizmos);
     this.records.forEach((record) => hide(record.helper));
     const controls = this.getWorkspace() === "2d" ? this.controls2D : this.controls3D;
     const cameraState = {
@@ -3224,6 +3391,7 @@ export class GameEngine {
       castShadow: true,
       receiveShadow: true,
     };
+    if (primitive === "terrain") data.terrain = { ...DEFAULT_TERRAIN };
     return this.commitNewNode(data);
   }
 
@@ -3258,7 +3426,17 @@ export class GameEngine {
       return Boolean(node && node.type !== "root");
     });
     if (valid.length === 0) return null;
-    const first = this.activeScene.nodes.find((node) => node.id === valid[0]);
+    const selected = new Set(valid);
+    const roots = valid.filter((id) => {
+      let cursor = this.activeScene.nodes.find((node) => node.id === id)?.parentId ?? null;
+      while (cursor) {
+        if (selected.has(cursor)) return false;
+        cursor = this.activeScene.nodes.find((node) => node.id === cursor)?.parentId ?? null;
+      }
+      return true;
+    });
+    if (roots.length === 0) return null;
+    const first = this.activeScene.nodes.find((node) => node.id === roots[0]);
     if (!first) return null;
     this.pushHistory();
     const parentId = first.parentId ?? this.rootId();
@@ -3268,7 +3446,7 @@ export class GameEngine {
     group.transform.position = [0, 0, 0];
     this.activeScene.nodes.push(group);
     if (parent) parent.children.push(group.id);
-    for (const id of valid) {
+    for (const id of roots) {
       const node = this.activeScene.nodes.find((item) => item.id === id);
       if (!node) continue;
       const oldParent = this.activeScene.nodes.find((item) => item.id === node.parentId);
@@ -3280,7 +3458,7 @@ export class GameEngine {
     this.selectedNodeId = group.id;
     this.selectNode(group.id);
     this.callbacks.onTree?.(this.getTree());
-    this.log(`${asFolder ? "Pasta" : "Grupo"} criado com ${valid.length} nó(s)`, "info");
+    this.log(`${asFolder ? "Pasta" : "Grupo"} criado com ${roots.length} nó(s)`, "info");
     this.queueSave();
     return group.id;
   }
@@ -3530,6 +3708,7 @@ export class GameEngine {
     data.mesh = { ...data.mesh, ...patch };
     if (data.mesh.primitive !== previous.primitive || data.mesh.modelAssetId !== previous.modelAssetId) {
       data.mesh.partTextures = undefined;
+      if (data.mesh.primitive === "terrain" && !data.terrain) data.terrain = { ...DEFAULT_TERRAIN };
       this.rebuildNodeObject(id);
     } else if (data.mesh.modelClip !== previous.modelClip && data.mesh.primitive === "model") {
       this.setModelClip(id, data.mesh.modelClip ?? null);
@@ -3628,6 +3807,71 @@ export class GameEngine {
     }
     this.callbacks.onSelection?.(this.getSelection());
     this.queueSave();
+  }
+
+  updateTerrain(id: string, patch: Partial<TerrainComponent>): void {
+    const data = this.activeScene.nodes.find((node) => node.id === id);
+    if (!data) return;
+    this.beginEdit();
+    data.terrain = { ...DEFAULT_TERRAIN, ...data.terrain, ...patch };
+    data.terrain.size = clamp(data.terrain.size, 2, 5000);
+    data.terrain.segments = Math.round(clamp(data.terrain.segments, 4, 256));
+    data.terrain.height = clamp(data.terrain.height, 0, 500);
+    data.terrain.roughness = clamp(data.terrain.roughness, 0, 1);
+    if (data.mesh) data.mesh.primitive = "terrain";
+    this.rebuildNodeObject(id);
+    this.callbacks.onSelection?.(this.getSelection());
+    this.queueSave();
+  }
+
+  private terrainGeometry(terrain: TerrainComponent): THREE.BufferGeometry {
+    const size = Math.max(2, terrain.size);
+    const segments = Math.max(4, Math.min(256, Math.round(terrain.segments)));
+    const geometry = new THREE.PlaneGeometry(size, size, segments, segments);
+    geometry.rotateX(-Math.PI / 2);
+    const position = geometry.getAttribute("position");
+    const seed = terrain.seed;
+    const roughness = Math.max(0.05, terrain.roughness);
+    const noise = (x: number, z: number): number => {
+      const hash = (ix: number, iz: number) => {
+        const value = Math.sin(ix * 127.1 + iz * 311.7 + seed * 74.7) * 43758.5453;
+        return value - Math.floor(value);
+      };
+      const ix = Math.floor(x);
+      const iz = Math.floor(z);
+      const fx = x - ix;
+      const fz = z - iz;
+      const sx = fx * fx * (3 - 2 * fx);
+      const sz = fz * fz * (3 - 2 * fz);
+      const a = hash(ix, iz);
+      const b = hash(ix + 1, iz);
+      const c = hash(ix, iz + 1);
+      const d = hash(ix + 1, iz + 1);
+      return (a + (b - a) * sx) + ((c + (d - c) * sx) - (a + (b - a) * sx)) * sz;
+    };
+    const fbm = (x: number, z: number): number => {
+      let value = 0;
+      let amplitude = 1;
+      let frequency = 1;
+      let total = 0;
+      for (let octave = 0; octave < 4; octave += 1) {
+        value += noise(x * frequency, z * frequency) * amplitude;
+        total += amplitude;
+        amplitude *= roughness;
+        frequency *= 2.05;
+      }
+      return value / Math.max(0.0001, total);
+    };
+    for (let index = 0; index < position.count; index += 1) {
+      const x = position.getX(index);
+      const z = position.getZ(index);
+      const height = (fbm(x * 0.09, z * 0.09) - 0.5) * terrain.height;
+      position.setY(index, height);
+    }
+    position.needsUpdate = true;
+    geometry.computeVertexNormals();
+    geometry.computeBoundingSphere();
+    return geometry;
   }
 
   updateBody(id: string, patch: Partial<BodyComponent>): void {
@@ -4954,6 +5198,7 @@ function primitiveName(primitive: PrimitiveKind): string {
     torus: "Toro",
     capsule: "Cápsula",
     octahedron: "Octaedro",
+    terrain: "Terreno",
     model: "Modelo",
   };
   return names[primitive] ?? primitive;

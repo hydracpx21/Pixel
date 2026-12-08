@@ -9,7 +9,7 @@ import { STLLoader } from "three/examples/jsm/loaders/STLLoader.js";
 import type { ModelAssetStats } from "./types";
 
 export const MODEL_EXTENSIONS = ["fbx", "obj", "dae", "gltf", "glb", "stl"] as const;
-const MODEL_MAX_SIZE = 16;
+const MODEL_MAX_SIZE = 10000;
 
 interface ModelScaleOptions {
   format?: string;
@@ -29,7 +29,9 @@ export function modelAutoScale(
     unitScale = (options.fbxUnitScaleFactor as number) / 100;
   } else if (format !== "dae" && format !== "glb" && format !== "gltf") {
     // OBJ/STL e arquivos antigos não carregam unidade: converte apenas quando
-    // a proporção e o tamanho indicam claramente centímetros/milímetros.
+    // o tamanho indica claramente centímetros/milímetros. Mapas grandes em
+    // metros são preservados; o limite acima é apenas uma proteção contra
+    // arquivos corrompidos com dimensões absurdas.
     const tall = y >= Math.max(x, z) * 0.5;
     if (max > 2000) unitScale = 0.001;
     else if (max > 50 && tall) unitScale = 0.01;
