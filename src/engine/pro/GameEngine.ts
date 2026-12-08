@@ -5,6 +5,7 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { sampleTrack } from "./AnimationPlayer";
 import { PhysicsSystem } from "./PhysicsSystem";
 import { generateTexture, type GeneratorKind } from "./textures";
+import { createEmptyScene } from "./defaultProject";
 import { downloadProject, readProjectFile, saveProjectData } from "./persist";
 import {
   clone,
@@ -1362,6 +1363,23 @@ export class GameEngine {
 
   getActiveSceneId(): string {
     return this.activeSceneId;
+  }
+
+  setScene(id: string): void {
+    const scene = this.project.scenes.find((item) => item.id === id);
+    if (!scene || scene.id === this.activeSceneId) return;
+    this.setActiveScene(id);
+  }
+
+  createScene(workspace: Workspace = this.getWorkspace()): void {
+    const scene = createEmptyScene(workspace);
+    this.project.scenes.push(scene);
+    this.setActiveScene(scene.id);
+    this.queueSave();
+    this.log(`Cena ${scene.name} criada`, "info");
+    this.callbacks.onTree?.(this.getTree());
+    this.callbacks.onClips?.(clone(scene.clips));
+    this.callbacks.onSceneSettings?.(clone(scene.settings));
   }
 
   setWorkspace(workspace: Workspace): void {

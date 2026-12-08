@@ -11,11 +11,10 @@ import type {
   PhysicsInfo,
   RenderSettings,
   SceneSettings,
-  TreeNode,
 } from "../../engine/pro/types";
 import type { AssetFolderView, StatsView, StudioSelection, TreeViewNode } from "./viewTypes";
 import { toTree } from "./viewTypes";
-import { HierarchyPanel, InspectorPanel, ManipulatePanel, PerformancePanel, StudioStatusBar } from "./StudioPanels";
+import { HierarchyPanel, InspectorPanel } from "./StudioPanels";
 import { StudioDock, type DockTab } from "./StudioDock";
 import type { TransformPatch } from "./TransformFields";
 import { PixelMark } from "../icons";
@@ -23,30 +22,28 @@ import { TouchModeButton } from "../TouchModeButton";
 import {
   IconBolt,
   IconCamera,
-  IconChevronDown,
   IconClose,
+  IconCode,
   IconCube,
   IconCursor,
-  IconDots,
   IconGrid,
+  IconMonitor,
+  IconExpand,
+  IconFrame,
   IconLayers,
+  IconMagnet,
   IconMove,
   IconPause,
   IconPlay,
   IconPlus,
   IconRedo,
-  IconRefresh,
   IconRotate,
-  IconSave,
   IconScale,
-  IconSphere,
   IconStop,
-  IconSun,
   IconPanelBottom,
   IconPanelLeft,
   IconPanelRight,
   IconUndo,
-  IconWireframe,
 } from "../icons";
 
 type MenuEntry =
@@ -124,14 +121,6 @@ function flatten(nodes: TreeViewNode[]): TreeViewNode[] {
   return nodes.flatMap((node) => [node, ...flatten(node.children)]);
 }
 
-function findNode(nodes: TreeNode[], predicate: (node: TreeNode) => boolean): TreeNode | null {
-  for (const node of nodes) {
-    if (predicate(node)) return node;
-    const child = findNode(node.children, predicate);
-    if (child) return child;
-  }
-  return null;
-}
 
 interface StudioViewProps {
   project: Project;
@@ -142,7 +131,7 @@ export function StudioView({ project, onExit }: StudioViewProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<GameEngine | null>(null);
   const importRef = useRef<HTMLInputElement>(null);
-  const [ready, setReady] = useState(false);
+  const [, setReady] = useState(false);
   const [tree, setTree] = useState<TreeViewNode | null>(null);
   const [selection, setSelection] = useState<StudioSelection | null>(null);
   const [assets, setAssets] = useState<AssetFolderView[]>([]);
@@ -152,13 +141,10 @@ export function StudioView({ project, onExit }: StudioViewProps) {
   const [physics, setPhysics] = useState<PhysicsInfo | null>(null);
   const [sceneSettings, setSceneSettings] = useState<SceneSettings | null>(null);
   const [renderSettings, setRenderSettings] = useState<RenderSettings | null>(null);
-  const [projectName, setProjectName] = useState(project.name);
   const [rendererName, setRendererName] = useState("WebGL 2");
 
   const [tool, setTool] = useState<ToolMode>("select");
-  const [space, setSpace] = useState<"world" | "local">("world");
   const [snap, setSnap] = useState(false);
-  const [snapStep, setSnapStep] = useState(0.1);
   const [wireframe, setWireframe] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [paused, setPaused] = useState(false);
@@ -170,11 +156,10 @@ export function StudioView({ project, onExit }: StudioViewProps) {
   const [compact, setCompact] = useState(isCompactViewport);
   const [panels, setPanels] = useState(() => {
     const compactViewport = isCompactViewport();
-    return { left: !compactViewport, right: !compactViewport, dock: !compactViewport };
+    return { left: !compactViewport, right: !compactViewport, dock: false };
   });
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(["root"]));
   const [menuOpen, setMenuOpen] = useState<string | null>(null);
-  const [projectMenu, setProjectMenu] = useState(false);
   const [moreMenu, setMoreMenu] = useState(false);
   const [dialog, setDialog] = useState<"shortcuts" | "about" | "settings" | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -202,7 +187,6 @@ export function StudioView({ project, onExit }: StudioViewProps) {
     setPhysics(engine.getPhysicsInfo());
     setSceneSettings(engine.getSceneSettings());
     setRenderSettings(engine.getRenderSettings());
-    setProjectName(engine.getProjectName());
     const history = engine.getHistoryState();
     setCanUndo(history.canUndo);
     setCanRedo(history.canRedo);
@@ -265,8 +249,6 @@ export function StudioView({ project, onExit }: StudioViewProps) {
             refresh();
             const root = engine.getTree()[0];
             if (root) setExpanded(new Set([root.id]));
-            const light = findNode(engine.getTree(), (node) => node.type === "light");
-            if (light) engine.selectNode(light.id);
           },
           onTree: () => refresh(),
           onSelection: applySelection,
@@ -317,7 +299,6 @@ export function StudioView({ project, onExit }: StudioViewProps) {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setMenuOpen(null);
-        setProjectMenu(false);
         setMoreMenu(false);
         setDialog(null);
       }
@@ -339,7 +320,7 @@ export function StudioView({ project, onExit }: StudioViewProps) {
     const query = window.matchMedia("(max-width: 820px)");
     const apply = () => {
       setCompact(query.matches);
-      setPanels({ left: !query.matches, right: !query.matches, dock: !query.matches });
+      setPanels({ left: !query.matches, right: !query.matches, dock: false });
     };
     query.addEventListener("change", apply);
     return () => query.removeEventListener("change", apply);
@@ -434,6 +415,7 @@ export function StudioView({ project, onExit }: StudioViewProps) {
         { label: "Exportar projeto JSON", action: () => engine()?.exportProject() },
         { label: "Importar projeto JSON", action: () => importRef.current?.click() },
         "sep",
+        { label: "Configurações do projeto", action: () => setDialog("settings") },
         { label: "Voltar ao Project Manager", action: onExit },
       ],
     },
@@ -449,42 +431,31 @@ export function StudioView({ project, onExit }: StudioViewProps) {
       ],
     },
     {
-      id: "cena",
-      label: "Cena",
-      items: [
-        ...ADD_ITEMS.map((item) => ({ label: `Adicionar ${item.label}`, action: () => addMesh(item.primitive) })),
-        "sep",
-        { label: "Adicionar Grupo", action: () => addFromPanel("group") },
-        { label: "Adicionar Luz Direcional", action: () => engine()?.addLight("directional") },
-        { label: "Adicionar Luz Pontual", action: () => engine()?.addLight("point") },
-        { label: "Adicionar Holofote", action: () => engine()?.addLight("spot") },
-        { label: "Adicionar Câmera", action: () => engine()?.addCamera() },
-        { label: "Adicionar Partículas", action: () => engine()?.addParticles() },
-        { label: "Adicionar Áudio", action: () => engine()?.addAudioNode() },
-        ...(workspace === "2d" ? [{ label: "Adicionar Sprite", action: () => engine()?.addSprite() }] : []),
-        "sep",
-        { label: sceneSettings?.gridVisible ? "Ocultar grade" : "Mostrar grade", action: toggleGrid },
-      ],
-    },
-    {
-      id: "projeto",
-      label: "Projeto",
-      items: [
-        { label: "Configurações do projeto", action: () => setDialog("settings") },
-        "sep",
-        { label: "Mundo 3D", action: () => { engine()?.setWorkspace("3d"); refresh(); } },
-        { label: "Mundo 2D", action: () => { engine()?.setWorkspace("2d"); refresh(); } },
-      ],
-    },
-    {
-      id: "executar",
-      label: "Executar",
+      id: "jogo",
+      label: "Jogo",
       items: [
         { label: "Executar cena", shortcut: "F5", action: () => engine()?.play() },
         { label: "Pausar", action: () => engine()?.togglePause(), disabled: !playing },
         { label: "Parar", action: () => engine()?.stop(), disabled: !playing },
         "sep",
-        { label: "Abrir console", action: () => { setPanels((current) => ({ ...current, dock: true })); setDockTab("console"); } },
+        ...ADD_ITEMS.map((item) => ({ label: `Adicionar ${item.label}`, action: () => addMesh(item.primitive) })),
+        { label: "Adicionar Grupo", action: () => addFromPanel("group") },
+        { label: "Adicionar Luz Direcional", action: () => engine()?.addLight("directional") },
+        { label: "Adicionar Câmera", action: () => engine()?.addCamera() },
+        { label: "Adicionar Partículas", action: () => engine()?.addParticles() },
+        { label: "Adicionar Áudio", action: () => engine()?.addAudioNode() },
+        ...(workspace === "2d" ? [{ label: "Adicionar Sprite", action: () => engine()?.addSprite() }] : []),
+      ],
+    },
+    {
+      id: "janela",
+      label: "Janela",
+      items: [
+        { label: panels.left ? "Ocultar Cena" : "Mostrar Cena", action: () => togglePanel("left") },
+        { label: panels.right ? "Ocultar Inspetor" : "Mostrar Inspetor", action: () => togglePanel("right") },
+        { label: panels.dock ? "Ocultar painel inferior" : "Mostrar painel inferior", action: () => togglePanel("dock") },
+        "sep",
+        { label: "Configurações do projeto", action: () => setDialog("settings") },
       ],
     },
     {
@@ -523,65 +494,22 @@ export function StudioView({ project, onExit }: StudioViewProps) {
             </div>
           ))}
         </nav>
-        <div className="studio-menubar__project">
-          <button type="button" className="project-switch" onClick={() => setProjectMenu((value) => !value)}>
-            <span>{projectName}</span><IconChevronDown size={14} />
-          </button>
-          {projectMenu ? (
-            <div className="menu-dropdown project-switch__menu">
-              <div className="project-switch__info"><strong>{projectName}</strong><span>{project.folder}</span></div>
-              <div className="menu-dropdown__sep" />
-              <button type="button" className="menu-dropdown__item" onClick={() => { setDialog("settings"); setProjectMenu(false); }}><span>Configurações do projeto</span></button>
-              <button type="button" className="menu-dropdown__item" onClick={onExit}><span>Voltar ao Project Manager</span></button>
-            </div>
-          ) : null}
+        <div className="studio-workspaces" role="tablist" aria-label="Workspaces">
+          <button type="button" role="tab" aria-selected={workspace === "2d"} className={workspace === "2d" ? "is-active" : ""} onClick={() => { engine()?.setWorkspace("2d"); refresh(); }}><IconGrid size={16} /><span>UI</span></button>
+          <button type="button" role="tab" aria-selected={workspace === "3d"} className={workspace === "3d" ? "is-active" : ""} onClick={() => { engine()?.setWorkspace("3d"); refresh(); }}><IconCube size={16} /><span>3D</span></button>
+          <button type="button" role="tab" onClick={() => { setPanels((current) => ({ ...current, dock: true })); setDockTab("shader"); }}><IconCode size={16} /><span>Script</span></button>
+          <button type="button" role="tab" aria-selected={playing} className={playing ? "is-active" : ""} onClick={() => { engine()?.play(); refresh(); }}><IconMonitor size={16} /><span>Jogo</span></button>
         </div>
-        <div className="studio-menubar__controls">
-          <TouchModeButton className="window-btn" />
-          <button type="button" className="icon-btn window-btn" onClick={onExit} aria-label="Fechar projeto" title="Fechar projeto"><IconClose size={18} /></button>
-        </div>
-      </header>
-
-      <div className="studio-toolbar">
-        <div className="studio-toolbar__group">
-          <button type="button" className="tool-btn toolbar-add" onClick={() => addMesh("box")} title="Adicionar cubo" aria-label="Adicionar cubo"><IconPlus size={18} /></button>
-          <button type="button" className="tool-btn toolbar-history" onClick={() => { engine()?.undo(); refresh(); }} disabled={!canUndo} title="Desfazer (Ctrl+Z)" aria-label="Desfazer"><IconUndo size={18} /></button>
-          <button type="button" className="tool-btn toolbar-history" onClick={() => { engine()?.redo(); refresh(); }} disabled={!canRedo} title="Refazer (Ctrl+Shift+Z)" aria-label="Refazer"><IconRedo size={18} /></button>
-          <span className="toolbar-sep" />
-          <button type="button" className={`tool-btn toolbar-transform${tool === "select" ? " is-active" : ""}`} onClick={() => changeTool("select")} title="Selecionar (Q)" aria-label="Selecionar"><IconCursor size={18} /></button>
-          <button type="button" className={`tool-btn toolbar-transform${tool === "translate" ? " is-active" : ""}`} onClick={() => changeTool("translate")} title="Mover (W)" aria-label="Mover"><IconMove size={18} /></button>
-          <button type="button" className={`tool-btn toolbar-transform${tool === "rotate" ? " is-active" : ""}`} onClick={() => changeTool("rotate")} title="Girar (E)" aria-label="Girar"><IconRotate size={18} /></button>
-          <button type="button" className={`tool-btn toolbar-transform${tool === "scale" ? " is-active" : ""}`} onClick={() => changeTool("scale")} title="Escalar (R)" aria-label="Escalar"><IconScale size={18} /></button>
-          <span className="toolbar-sep" />
-          <button type="button" className="tool-btn toolbar-extra" onClick={() => addMesh("box")} title="Adicionar cubo" aria-label="Adicionar cubo"><IconCube size={18} /></button>
-          <button type="button" className="tool-btn toolbar-extra" onClick={() => addMesh("sphere")} title="Adicionar esfera" aria-label="Adicionar esfera"><IconSphere size={18} /></button>
-          <button type="button" className="tool-btn toolbar-extra" onClick={() => engine()?.addLight("directional")} title="Adicionar luz" aria-label="Adicionar luz"><IconSun size={18} /></button>
-          <button type="button" className={`tool-btn toolbar-extra${sceneSettings?.gridVisible ? " is-active" : ""}`} onClick={toggleGrid} title="Grade" aria-label="Grade"><IconGrid size={18} /></button>
-          <button type="button" className="tool-btn toolbar-extra" onClick={() => engine()?.frameSelected()} title="Focar seleção (F)" aria-label="Focar seleção"><IconRefresh size={18} /></button>
-        </div>
-        <div className="studio-toolbar__transport">
+        <div className="studio-menubar__transport">
           <button type="button" className={`transport-btn transport-btn--play${playing && !paused ? " is-active" : ""}`} onClick={() => engine()?.play()} title="Executar (Espaço)" aria-label="Executar"><IconPlay size={17} /></button>
           <button type="button" className={`transport-btn${paused ? " is-active" : ""}`} onClick={() => { engine()?.togglePause(); refresh(); }} disabled={!playing} title="Pausar" aria-label="Pausar"><IconPause size={16} /></button>
           <button type="button" className="transport-btn" onClick={() => { engine()?.stop(); refresh(); }} disabled={!playing} title="Parar" aria-label="Parar"><IconStop size={15} /></button>
-          <div className="studio-menu">
-            <button type="button" className="tool-btn" onClick={() => setMoreMenu((value) => !value)} title="Mais ações" aria-label="Mais ações"><IconDots size={18} /></button>
-            {moreMenu ? (
-              <div className="menu-dropdown menu-dropdown--right">
-                <button type="button" className="menu-dropdown__item" onClick={() => { engine()?.duplicateSelectedNode(); setMoreMenu(false); refresh(); }}><span>Duplicar seleção</span></button>
-                <button type="button" className="menu-dropdown__item is-danger" onClick={() => { engine()?.deleteSelectedNode(); setMoreMenu(false); refresh(); }}><span>Excluir seleção</span></button>
-              </div>
-            ) : null}
-          </div>
         </div>
-        <div className="studio-toolbar__group studio-toolbar__group--right">
-          <button type="button" className={`tool-btn toolbar-extra-right${wireframe ? " is-active" : ""}`} onClick={toggleWireframe} title="Wireframe" aria-label="Wireframe"><IconWireframe size={18} /></button>
-          <button type="button" className={`tool-btn toolbar-extra-right${sceneSettings?.cameraPreview ? " is-active" : ""}`} onClick={toggleCameraPreview} title="Prévia da câmera ativa" aria-label="Prévia da câmera ativa"><IconCamera size={18} /></button>
-          <button type="button" className="tool-btn toolbar-extra-right" onClick={saveProject} title="Salvar projeto" aria-label="Salvar projeto"><IconSave size={18} /></button>
-          <button type="button" className={`tool-btn panel-toggle${panels.left ? " is-active" : ""}`} onClick={() => togglePanel("left")} title="Painel Cena" aria-label="Painel Cena"><IconPanelLeft size={18} /></button>
-          <button type="button" className={`tool-btn panel-toggle${panels.right ? " is-active" : ""}`} onClick={() => togglePanel("right")} title="Painel Inspetor" aria-label="Painel Inspetor"><IconPanelRight size={18} /></button>
-          <button type="button" className={`tool-btn panel-toggle${panels.dock ? " is-active" : ""}`} onClick={() => togglePanel("dock")} title="Painel inferior" aria-label="Painel inferior"><IconPanelBottom size={18} /></button>
+        <div className="studio-menubar__controls">
+          <TouchModeButton className="window-btn" />
+          <button type="button" className="icon-btn window-btn studio-exit-btn" onClick={onExit} aria-label="Fechar projeto" title="Fechar projeto"><IconClose size={18} /></button>
         </div>
-      </div>
+      </header>
 
       {compact && (panels.left || panels.right || panels.dock) ? (
         <div className="studio-mobile-scrim" onClick={() => setPanels({ left: false, right: false, dock: false })} />
@@ -600,56 +528,71 @@ export function StudioView({ project, onExit }: StudioViewProps) {
                 onToggleVisible={(id, visible) => engine()?.setNodeVisible(id, visible)}
                 onClose={() => togglePanel("left")}
                 onAdd={addFromPanel}
+                onImport={() => { setPanels((current) => ({ ...current, dock: true })); setDockTab("arquivos"); }}
                 workspace={workspace}
               />
             ) : null}
-            <ManipulatePanel
-              selection={selection?.kind === "node" ? selection : null}
-              space={space}
-              snap={snap}
-              snapStep={snapStep}
-              onSpace={(next) => { setSpace(next); engine()?.setSpace(next); }}
-              onSnap={(enabled) => { setSnap(enabled); engine()?.setSnap(enabled, snapStep); }}
-              onSnapStep={(step) => { setSnapStep(step); engine()?.setSnap(snap, step); }}
-              onTransform={transformSelection}
-              onClose={() => togglePanel("left")}
-              workspace={workspace}
-            />
           </div>
         ) : null}
 
         <div className="studio__center">
-          <section className="viewport">
-            <div className="viewport__tabs">
-              {(engine()?.getScenes() ?? []).map((scene) => (
-                <button key={scene.id} type="button" className={`viewport__tab${scene.workspace === workspace ? " is-active" : ""}`} onClick={() => { engine()?.setWorkspace(scene.workspace); refresh(); }}>
-                  <span className="viewport__tab-dot" />{scene.name}
-                </button>
-              ))}
-              <button type="button" className="viewport__tab-add" onClick={() => addFromPanel("group")} aria-label="Novo nó" title="Novo nó"><IconPlus size={14} /></button>
-              <div className="viewport__tabs-right">
-                <span className="viewport__badge-badge">{ready ? "Engine ativa" : "Inicializando..."}</span>
-                <button type="button" className="icon-btn" onClick={onExit} aria-label="Fechar projeto" title="Fechar projeto"><IconClose size={16} /></button>
-              </div>
+          <div className="viewport__tabs">
+            {(engine()?.getScenes() ?? []).filter((scene) => scene.workspace === workspace).map((scene) => (
+              <button key={scene.id} type="button" className={`viewport__tab${scene.id === engine()?.getActiveSceneId() ? " is-active" : ""}`} onClick={() => { const current = engine(); current?.setScene(scene.id); const root = current?.getTree()[0]; if (root) setExpanded((prev) => new Set(prev).add(root.id)); refresh(); }}>
+                <IconCube size={14} />{scene.name}
+              </button>
+            ))}
+            <button type="button" className="viewport__tab-add" onClick={() => { const current = engine(); current?.createScene(workspace); const root = current?.getTree()[0]; if (root) setExpanded((prev) => new Set(prev).add(root.id)); refresh(); }} aria-label="Nova cena vazia" title="Nova cena vazia"><IconPlus size={14} /></button>
+            <div className="viewport__tabs-right">
+              <button type="button" className="icon-btn" onClick={() => setPanels({ left: false, right: false, dock: false })} aria-label="Expandir viewport" title="Expandir viewport"><IconExpand size={15} /></button>
             </div>
-            <div className="viewport__toolbar">
-              <div className="viewport__selects">
-                <select value={engine()?.getActiveCameraId() ?? ""} onChange={(event) => { engine()?.setActiveCamera(event.target.value || null); refresh(); }} aria-label="Câmera ativa">
+          </div>
+
+          <div className="studio-toolbar">
+            <div className="studio-toolbar__group">
+              <button type="button" className={`tool-btn${tool === "select" ? " is-active" : ""}`} onClick={() => changeTool("select")} title="Selecionar (Q)" aria-label="Selecionar"><IconCursor size={16} /></button>
+              <button type="button" className={`tool-btn${tool === "translate" ? " is-active" : ""}`} onClick={() => changeTool("translate")} title="Mover (W)" aria-label="Mover"><IconMove size={16} /></button>
+              <button type="button" className={`tool-btn${tool === "rotate" ? " is-active" : ""}`} onClick={() => changeTool("rotate")} title="Girar (E)" aria-label="Girar"><IconRotate size={16} /></button>
+              <button type="button" className={`tool-btn${tool === "scale" ? " is-active" : ""}`} onClick={() => changeTool("scale")} title="Escalar (R)" aria-label="Escalar"><IconScale size={16} /></button>
+              <span className="toolbar-sep" />
+              <button type="button" className={`tool-btn${sceneSettings?.gridVisible ? " is-active" : ""}`} onClick={toggleGrid} title="Mostrar grade" aria-label="Mostrar grade"><IconGrid size={16} /></button>
+              <button type="button" className={`tool-btn${snap ? " is-active" : ""}`} onClick={() => { const next = !snap; setSnap(next); engine()?.setSnap(next, 0.1); }} title="Encaixar na grade" aria-label="Encaixar na grade"><IconMagnet size={16} /></button>
+              <button type="button" className={`tool-btn${wireframe ? " is-active" : ""}`} onClick={toggleWireframe} title="Modo wireframe" aria-label="Modo wireframe"><IconLayers size={16} /></button>
+              <button type="button" className={`tool-btn${sceneSettings?.cameraPreview ? " is-active" : ""}`} onClick={toggleCameraPreview} title="Prévia da câmera do jogo" aria-label="Prévia da câmera do jogo"><IconCamera size={16} /></button>
+              <button type="button" className="tool-btn" onClick={() => engine()?.frameSelected()} title="Enquadrar seleção (F)" aria-label="Enquadrar seleção"><IconFrame size={16} /></button>
+            </div>
+            <div className="studio-toolbar__add studio-menu">
+              <button type="button" className="add-btn" onClick={() => setMoreMenu((value) => !value)}><IconPlus size={14} />Adicionar</button>
+              {moreMenu ? (
+                <div className="menu-dropdown menu-dropdown--left">
+                  {ADD_ITEMS.map((item) => (
+                    <button key={item.primitive} type="button" className="menu-dropdown__item" onClick={() => { addMesh(item.primitive); setMoreMenu(false); }}><span>{item.label}</span></button>
+                  ))}
+                  <div className="menu-dropdown__sep" />
+                  <button type="button" className="menu-dropdown__item" onClick={() => { addFromPanel("group"); setMoreMenu(false); }}><span>Grupo</span></button>
+                  <button type="button" className="menu-dropdown__item" onClick={() => { engine()?.addLight("directional"); setMoreMenu(false); }}><span>Luz</span></button>
+                  <button type="button" className="menu-dropdown__item" onClick={() => { engine()?.addCamera(); setMoreMenu(false); }}><span>Câmera</span></button>
+                </div>
+              ) : null}
+            </div>
+            <div className="studio-toolbar__group studio-toolbar__group--right">
+              <button type="button" className="tool-btn" onClick={() => { engine()?.undo(); refresh(); }} disabled={!canUndo} title="Desfazer (Ctrl+Z)" aria-label="Desfazer"><IconUndo size={16} /></button>
+              <button type="button" className="tool-btn" onClick={() => { engine()?.redo(); refresh(); }} disabled={!canRedo} title="Refazer (Ctrl+Shift+Z)" aria-label="Refazer"><IconRedo size={16} /></button>
+              <button type="button" className={`tool-btn panel-toggle${panels.left ? " is-active" : ""}`} onClick={() => togglePanel("left")} title="Painel Cena" aria-label="Painel Cena"><IconPanelLeft size={18} /></button>
+              <button type="button" className={`tool-btn panel-toggle${panels.right ? " is-active" : ""}`} onClick={() => togglePanel("right")} title="Painel Inspetor" aria-label="Painel Inspetor"><IconPanelRight size={18} /></button>
+              <button type="button" className={`tool-btn panel-toggle${panels.dock ? " is-active" : ""}`} onClick={() => togglePanel("dock")} title="Painel inferior" aria-label="Painel inferior"><IconPanelBottom size={18} /></button>
+            </div>
+          </div>
+
+          <section className="viewport">
+            <div className="viewport__canvas-wrap">
+              <div className="viewport__overlay-tools">
+                <select className="viewport__chip" value={engine()?.getActiveCameraId() ?? ""} onChange={(event) => { engine()?.setActiveCamera(event.target.value || null); refresh(); }} aria-label="Câmera ativa">
                   <option value="">Nenhuma câmera ativa</option>
                   {cameras.map((camera) => <option key={camera.id} value={camera.id}>{camera.name}</option>)}
                 </select>
-                <select value={sceneSettings?.cameraPreview ? "preview" : "editor"} onChange={(event) => { const preview = event.target.value === "preview"; if (preview !== sceneSettings?.cameraPreview) toggleCameraPreview(); }} aria-label="Visão do viewport">
-                  <option value="editor">Câmera do editor</option>
-                  <option value="preview">Câmera do jogo</option>
-                </select>
+                <button type="button" className={`viewport__chip${sceneSettings?.cameraPreview ? " is-active" : ""}`} onClick={toggleCameraPreview}>{sceneSettings?.cameraPreview ? "Câmera do jogo" : "Perspectiva"}</button>
               </div>
-              <div className="viewport__actions">
-                <button type="button" className={`icon-btn${sceneSettings?.gridVisible ? " is-active" : ""}`} onClick={toggleGrid} aria-label="Grade" title="Grade"><IconGrid size={16} /></button>
-                <button type="button" className={`icon-btn${wireframe ? " is-active" : ""}`} onClick={toggleWireframe} aria-label="Wireframe" title="Wireframe"><IconLayers size={16} /></button>
-                <button type="button" className="icon-btn" onClick={() => engine()?.resetView()} aria-label="Reposicionar câmera" title="Reposicionar câmera"><IconRefresh size={16} /></button>
-              </div>
-            </div>
-            <div className="viewport__canvas-wrap">
               <canvas ref={canvasRef} className="viewport__canvas" />
               <div className="viewport__hint">
                 <span className="viewport__hint-desktop">
@@ -676,25 +619,6 @@ export function StudioView({ project, onExit }: StudioViewProps) {
             </div>
           </section>
 
-          {panels.dock ? (
-            <StudioDock
-              tab={dockTab}
-              onTab={setDockTab}
-              onClose={() => togglePanel("dock")}
-              engine={engine()}
-              assets={assets}
-              logs={logs}
-              animations={clips}
-              selection={selection}
-              stats={stats}
-              playing={playing}
-              paused={paused}
-              physics={physics}
-              sceneSettings={sceneSettings}
-              onRefresh={refresh}
-              onNotify={notify}
-            />
-          ) : null}
         </div>
 
         {panels.right ? (
@@ -712,14 +636,39 @@ export function StudioView({ project, onExit }: StudioViewProps) {
               onClose={() => togglePanel("right")}
               onOpenSettings={() => setDialog("settings")}
             />
-            <PerformancePanel stats={stats} onClose={() => togglePanel("right")} />
           </div>
         ) : null}
       </div>
 
-      <StudioStatusBar status={status} tone={tone} sceneName={tree?.name ?? projectName} workspace={workspace} renderer={rendererName} />
+      <StudioDock
+        open={panels.dock}
+        status={status}
+        tone={tone}
+        tab={dockTab}
+        onTab={(next) => {
+          if (panels.dock && next === dockTab) {
+            setPanels((current) => ({ ...current, dock: false }));
+          } else {
+            setDockTab(next);
+            setPanels((current) => ({ ...current, dock: true }));
+          }
+        }}
+        onClose={() => togglePanel("dock")}
+        engine={engine()}
+        assets={assets}
+        logs={logs}
+        animations={clips}
+        selection={selection}
+        stats={stats}
+        playing={playing}
+        paused={paused}
+        physics={physics}
+        sceneSettings={sceneSettings}
+        onRefresh={refresh}
+        onNotify={notify}
+      />
 
-      {menuOpen || projectMenu || moreMenu ? <div className="menu-scrim" onClick={() => { setMenuOpen(null); setProjectMenu(false); setMoreMenu(false); }} /> : null}
+      {menuOpen || moreMenu ? <div className="menu-scrim" onClick={() => { setMenuOpen(null); setMoreMenu(false); }} /> : null}
 
       {dialog ? (
         <div className="studio-dialog-scrim" onClick={() => setDialog(null)}>

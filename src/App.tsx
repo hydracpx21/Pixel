@@ -2,7 +2,6 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { HeroBanner } from "./components/HeroBanner";
 import { QuickActions } from "./components/QuickActions";
 import { RecentProjects } from "./components/RecentProjects";
-import { BottomPanels } from "./components/BottomPanels";
 import { Sidebar, type ViewId } from "./components/Sidebar";
 import { TitleBar } from "./components/TitleBar";
 import { ConfirmModal, OpenProjectModal } from "./components/Modals";
@@ -91,8 +90,6 @@ export default function App() {
   const contentRef = useRef<HTMLElement>(null);
 
   const view = history[historyIndex];
-  const canGoBack = historyIndex > 0;
-  const canGoForward = historyIndex < history.length - 1;
 
   useEffect(() => {
     localStorage.setItem(PROJECTS_KEY, JSON.stringify(projects));
@@ -119,14 +116,6 @@ export default function App() {
     setHistory((current) => [...current.slice(0, historyIndex + 1), next]);
     setHistoryIndex((index) => index + 1);
     setQuery("");
-  };
-
-  const goBack = () => {
-    if (canGoBack) setHistoryIndex((index) => index - 1);
-  };
-
-  const goForward = () => {
-    if (canGoForward) setHistoryIndex((index) => index + 1);
   };
 
   const filteredProjects = useMemo(() => {
@@ -268,11 +257,6 @@ export default function App() {
               onNew={() => setModal({ kind: "new" })}
               onViewAll={() => navigate("projetos")}
             />
-            <BottomPanels
-              projectCount={projects.length}
-              onNews={() => navigate("sobre")}
-              onSettings={() => navigate("config")}
-            />
           </div>
         );
       case "projetos":
@@ -336,11 +320,6 @@ export default function App() {
           <TitleBar
             query={query}
             onQueryChange={setQuery}
-            canGoBack={canGoBack}
-            canGoForward={canGoForward}
-            onBack={goBack}
-            onForward={goForward}
-            onHome={() => navigate("inicio")}
             onSettings={() => navigate("config")}
             onClose={() => setExited(true)}
           />

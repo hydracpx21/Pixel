@@ -1,22 +1,9 @@
 import { TouchModeButton } from "./TouchModeButton";
-import {
-  IconArrowLeft,
-  IconArrowRight,
-  IconClose,
-  IconGear,
-  IconHome,
-  IconSearch,
-  PixelMark,
-} from "./icons";
+import { IconClose, IconGear, IconSearch, PixelMark } from "./icons";
 
 interface TitleBarProps {
   query: string;
   onQueryChange: (value: string) => void;
-  canGoBack: boolean;
-  canGoForward: boolean;
-  onBack: () => void;
-  onForward: () => void;
-  onHome: () => void;
   onSettings: () => void;
   onClose: () => void;
 }
@@ -24,11 +11,6 @@ interface TitleBarProps {
 export function TitleBar({
   query,
   onQueryChange,
-  canGoBack,
-  canGoForward,
-  onBack,
-  onForward,
-  onHome,
   onSettings,
   onClose,
 }: TitleBarProps) {
@@ -36,32 +18,6 @@ export function TitleBar({
     <header className="titlebar">
       <div className="titlebar__brand">
         <PixelMark size={38} />
-      </div>
-
-      <div className="titlebar__nav">
-        <button
-          type="button"
-          className="icon-btn"
-          onClick={onBack}
-          disabled={!canGoBack}
-          aria-label="Voltar"
-          title="Voltar"
-        >
-          <IconArrowLeft size={21} />
-        </button>
-        <button
-          type="button"
-          className="icon-btn"
-          onClick={onForward}
-          disabled={!canGoForward}
-          aria-label="Avançar"
-          title="Avançar"
-        >
-          <IconArrowRight size={21} />
-        </button>
-        <button type="button" className="icon-btn" onClick={onHome} aria-label="Início" title="Início">
-          <IconHome size={20} />
-        </button>
       </div>
 
       <label className="searchbar">

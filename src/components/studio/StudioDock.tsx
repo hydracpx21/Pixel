@@ -13,7 +13,6 @@ import {
   IconArrowLeft,
   IconBolt,
   IconChevronRight,
-  IconClose,
   IconCode,
   IconCube,
   IconFilm,
@@ -27,15 +26,14 @@ import {
   IconTrash,
 } from "../icons";
 
-export type DockTab = "arquivos" | "console" | "depurador" | "animacao" | "shader" | "fisica";
+export type DockTab = "arquivos" | "materiais" | "console" | "depurador" | "animacao" | "shader" | "fisica";
 
 const TABS: Array<{ id: DockTab; label: string }> = [
   { id: "arquivos", label: "Arquivos" },
-  { id: "console", label: "Console" },
-  { id: "depurador", label: "Depurador" },
+  { id: "materiais", label: "Materiais" },
+  { id: "console", label: "Saída" },
   { id: "animacao", label: "Animação" },
-  { id: "shader", label: "Shader" },
-  { id: "fisica", label: "Física" },
+  { id: "shader", label: "Blueprints" },
 ];
 
 const FOLDERS: Record<string, { label: string; accept?: string }> = {
@@ -76,6 +74,9 @@ function LogList({ logs }: { logs: LogEntry[] }) {
 }
 
 interface StudioDockProps {
+  open: boolean;
+  status: string;
+  tone: "ready" | "playing" | "paused";
   tab: DockTab;
   onTab: (tab: DockTab) => void;
   onClose: () => void;
@@ -94,7 +95,7 @@ interface StudioDockProps {
 }
 
 export function StudioDock({
-  tab, onTab, onClose, engine, assets, logs, animations, selection, stats, playing, paused, physics, sceneSettings, onRefresh, onNotify,
+  open, status, tone, tab, onTab, onClose, engine, assets, logs, animations, selection, stats, playing, paused, physics, sceneSettings, onRefresh, onNotify,
 }: StudioDockProps) {
   const [folderId, setFolderId] = useState<string | null>(null);
   const [command, setCommand] = useState("");
@@ -103,6 +104,10 @@ export function StudioDock({
   const inputRef = useRef<HTMLInputElement>(null);
   const folder = folderId ? assets.find((item) => item.id === folderId) : undefined;
   const total = assets.reduce((sum, item) => sum + item.items.length, 0);
+
+  useEffect(() => {
+    if (tab === "materiais") setFolderId("materials");
+  }, [tab]);
 
   const runCommand = () => {
     const value = command.trim();
@@ -132,7 +137,7 @@ export function StudioDock({
   };
 
   return (
-    <section className="studio-dock">
+    <section className={`studio-dock${open ? "" : " studio-dock--closed"}`}>
       <header className="studio-dock__tabs">
         <div className="studio-dock__tablist" role="tablist" aria-label="Painéis inferiores">
           {TABS.map((item) => (
@@ -141,10 +146,11 @@ export function StudioDock({
             </button>
           ))}
         </div>
-        <button type="button" className="panel-close" onClick={onClose} aria-label="Fechar painel inferior"><IconClose size={15} /></button>
+        <div className="studio-dock__status"><span className={`studio-dock__dot studio-dock__dot--${tone}`} /><span>{stats?.fps ?? 0} FPS</span><span>·</span><span>{status}</span></div>
+        <button type="button" className={`studio-dock__collapse${open ? " is-open" : ""}`} onClick={onClose} aria-label={open ? "Recolher painel inferior" : "Abrir painel inferior"}><IconChevronRight size={15} /></button>
       </header>
-      <div className="studio-dock__body">
-        {tab === "arquivos" ? (
+      {open ? <div className="studio-dock__body">
+        {tab === "arquivos" || tab === "materiais" ? (
           <div className="files">
             <div className="files__toolbar">
               <div className="files__breadcrumb">
@@ -257,7 +263,7 @@ export function StudioDock({
         {tab === "animacao" ? <AnimationTab engine={engine} animations={animations} selection={selection} onRefresh={onRefresh} onNotify={onNotify} /> : null}
         {tab === "shader" ? <ShaderTab engine={engine} selection={selection} onRefresh={onRefresh} /> : null}
         {tab === "fisica" ? <PhysicsTab engine={engine} physics={physics} settings={sceneSettings} playing={playing} paused={paused} onRefresh={onRefresh} /> : null}
-      </div>
+      </div> : null}
     </section>
   );
 }

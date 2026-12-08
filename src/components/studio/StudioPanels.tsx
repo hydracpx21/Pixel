@@ -21,6 +21,7 @@ import {
   IconImage,
   IconLock,
   IconMusic,
+  IconPlus,
   IconSearch,
   IconSun,
   IconTrash,
@@ -37,6 +38,10 @@ function nodeIcon(type: TreeViewNode["type"]) {
   return <IconFolder size={15} />;
 }
 
+function countNodes(node: TreeViewNode): number {
+  return 1 + node.children.reduce((total, child) => total + countNodes(child), 0);
+}
+
 function matches(node: TreeViewNode, term: string): boolean {
   return !term || node.name.toLowerCase().includes(term) || node.children.some((child) => matches(child, term));
 }
@@ -50,6 +55,7 @@ export function HierarchyPanel({
   onToggleVisible,
   onClose,
   onAdd,
+  onImport,
   workspace,
 }: {
   tree: TreeViewNode;
@@ -60,6 +66,7 @@ export function HierarchyPanel({
   onToggleVisible: (id: string, visible: boolean) => void;
   onClose: () => void;
   onAdd: (kind: "group" | "mesh" | "light" | "camera" | "sprite" | "particles" | "audio") => void;
+  onImport: () => void;
   workspace: "3d" | "2d";
 }) {
   const [filter, setFilter] = useState("");
@@ -94,12 +101,12 @@ export function HierarchyPanel({
 
   return (
     <section className="studio-panel hierarchy">
-      <header className="studio-panel__header">
-        <h2>Cena</h2>
-        <div className="panel-header-actions">
-          <button type="button" className="panel-close" onClick={() => setOpen((value) => !value)} aria-label="Adicionar nó" title="Adicionar nó"><IconBolt size={15} /></button>
-          <button type="button" className="panel-close" onClick={onClose} aria-label="Fechar painel Cena"><IconClose size={15} /></button>
+      <header className="studio-panel__header hierarchy__header">
+        <div className="panel-tabs">
+          <button type="button" className="panel-tab is-active">Cena</button>
+          <button type="button" className="panel-tab" onClick={onImport}>Importar</button>
         </div>
+        <button type="button" className="panel-collapse" onClick={onClose} aria-label="Recolher painel Cena" title="Recolher painel"><IconChevronRight size={15} /></button>
         {open ? (
           <div className="menu-dropdown menu-dropdown--right">
             {options.map(([kind, label]) => (
@@ -110,6 +117,10 @@ export function HierarchyPanel({
           </div>
         ) : null}
       </header>
+      <div className="hierarchy__toolbar">
+        <span>Nós {workspace === "2d" ? "2D" : "3D"} ({countNodes(tree)})</span>
+        <button type="button" className="hierarchy__add" onClick={() => setOpen((value) => !value)}><IconPlus size={13} /> Nó</button>
+      </div>
       <div className="hierarchy__filter">
         <IconSearch size={15} />
         <input value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Filtrar nós..." aria-label="Filtrar nós" />
@@ -258,7 +269,13 @@ export function InspectorPanel({ selection, engine, lastNodeId, canBack, canForw
         <input value={filter} onChange={(event) => setFilter(event.target.value)} placeholder={selection?.kind === "asset" ? "Filtrar propriedades do recurso..." : "Filtrar propriedades..."} aria-label="Filtrar propriedades" />
       </div>
       <div className="inspector__scroll">
-        {!selection ? <p className="panel-empty">Selecione um nó da cena ou um recurso da biblioteca.</p>
+        {!selection ? (
+          <div className="inspector__empty">
+            <IconCube size={46} />
+            <strong>Nenhum objeto selecionado</strong>
+            <p>Selecione um item na Hierarquia ou clique na Viewport.</p>
+          </div>
+        )
           : selection.kind === "node" ? (
             <NodeInspector selection={selection} engine={engine} locked={locked} show={show} update={update} onTransform={onTransform} onOpenSettings={onOpenSettings} />
           ) : (

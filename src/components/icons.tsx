@@ -192,6 +192,23 @@ export function IconBolt(props: IconProps) {
   );
 }
 
+export function IconMagnet(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M5.5 3.5v8.7a6.5 6.5 0 0 0 13 0V3.5" />
+      <path d="M5.5 8.3h4.2M14.3 8.3h4.2" />
+    </svg>
+  );
+}
+
+export function IconFrame(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M4 9V5.4c0-.8.6-1.4 1.4-1.4H9M15 4h3.6c.8 0 1.4.6 1.4 1.4V9M20 15v3.6c0 .8-.6 1.4-1.4 1.4H15M9 20H5.4c-.8 0-1.4-.6-1.4-1.4V15" />
+    </svg>
+  );
+}
+
 export function IconPlus(props: IconProps) {
   return (
     <svg {...base(props)}>
@@ -497,9 +514,9 @@ export function IconSphere(props: IconProps) {
   );
 }
 
-export function IconCamera(props: IconProps) {
+export function IconCamera({ size = 20, ...props }: IconProps) {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" {...props}>
+    <svg {...base({ size, ...props })}>
       <rect x="2.5" y="7" width="13" height="10" rx="2.2" />
       <path d="M15.5 10.4 21 7.4v9.2l-5.5-3" />
     </svg>

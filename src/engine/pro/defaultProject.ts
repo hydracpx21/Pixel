@@ -9,6 +9,7 @@ import {
   type ProjectData,
   type SceneData,
   type SceneSettings,
+  type Workspace,
 } from "./types";
 
 const makeMaterial = (
@@ -148,6 +149,22 @@ function create2DScene(): SceneData {
       gridDivisions: 24,
       gravity: [0, -16, 0],
     }),
+  };
+}
+
+export function createEmptyScene(workspace: Workspace, name?: string): SceneData {
+  const root = baseNode({
+    id: uid(),
+    name: workspace === "3d" ? "Cena 3D" : "Cena 2D",
+    type: "root",
+  });
+  return {
+    id: uid(),
+    name: name?.trim() || (workspace === "3d" ? "Nova Cena 3D" : "Nova Cena 2D"),
+    workspace,
+    nodes: [root],
+    clips: [],
+    settings: settings(workspace === "2d" ? { gridSize: 24, gridDivisions: 24 } : {}),
   };
 }
 
