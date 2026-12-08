@@ -74,7 +74,7 @@ export function OpenProjectModal({ projects, onClose, onOpen, onNew, onOpenFolde
           <li key={project.id}>
             <button type="button" className="open-list__item" onClick={() => onOpen(project)}>
               <span className="open-list__thumb">
-                <ProjectCover cover={project.cover} className="open-list__art" />
+                <ProjectCover cover={project.cover} thumbnail={project.thumbnail} className="open-list__art" />
               </span>
               <span className="open-list__text">
                 <strong>{project.name}</strong>

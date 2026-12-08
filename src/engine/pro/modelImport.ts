@@ -9,6 +9,15 @@ import { STLLoader } from "three/examples/jsm/loaders/STLLoader.js";
 import type { ModelAssetStats } from "./types";
 
 export const MODEL_EXTENSIONS = ["fbx", "obj", "dae", "gltf", "glb", "stl"] as const;
+const MODEL_TARGET_SIZE = 2.5;
+
+export function modelAutoScale(dimensions?: [number, number, number] | null): number {
+  const max = Math.max(...(dimensions ?? []));
+  if (!Number.isFinite(max) || max <= 0) return 1;
+  if (max > 3) return MODEL_TARGET_SIZE / max;
+  if (max < 0.3) return 1 / max;
+  return 1;
+}
 
 export interface PreparedModel {
   fileName: string;
@@ -296,6 +305,14 @@ export async function prepareModelFiles(files: File[]): Promise<PreparedModel> {
     const box = new THREE.Box3().setFromObject(parsed.scene, true);
     const size = box.isEmpty() ? new THREE.Vector3() : box.getSize(new THREE.Vector3());
     const center = box.isEmpty() ? new THREE.Vector3() : box.getCenter(new THREE.Vector3());
+    const autoScale = modelAutoScale([size.x, size.y, size.z]);
+    if (autoScale !== 1) {
+      parsed.scene.scale.multiplyScalar(autoScale);
+      parsed.scene.updateMatrixWorld(true);
+      box.setFromObject(parsed.scene, true);
+      size.copy(box.getSize(new THREE.Vector3()));
+      center.copy(box.getCenter(new THREE.Vector3()));
+    }
     const stats = collectStats(parsed.scene, parsed.clips);
 
     const exporter = new GLTFExporter();

@@ -12,7 +12,7 @@ const SLIDES = [
   },
 ];
 
-export function HeroBanner() {
+export function HeroBanner({ cover, projectName }: { cover?: string; projectName?: string }) {
   const [index, setIndex] = useState(0);
 
   useEffect(() => {
@@ -23,10 +23,19 @@ export function HeroBanner() {
   }, []);
 
   const slide = SLIDES[index];
+  const hasScene = Boolean(cover?.startsWith("data:image/"));
 
   return (
-    <section className="hero" aria-label="Destaque">
-      <HeroScene className="hero__art" />
+    <section className={`hero${hasScene ? " hero--has-scene" : ""}`} aria-label="Destaque">
+      {hasScene ? (
+        <>
+          <img className="hero__art hero__art--scene" src={cover} alt="" draggable={false} />
+          <span className="hero__scene-shade" />
+          <span className="hero__scene-tag"><span className="hero__scene-dot" /> Cena real{projectName ? ` · ${projectName}` : ""}</span>
+        </>
+      ) : (
+        <HeroScene className="hero__art" />
+      )}
       <div className="hero__content">
         <h1 key={slide.title} className="hero__title">
           {slide.title}

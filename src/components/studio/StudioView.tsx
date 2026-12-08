@@ -12,11 +12,8 @@ import type {
   PhysicsInfo,
   RenderSettings,
   SceneSettings,
-  SkySettings,
   UIComponent,
   UIKind,
-  WeatherMode,
-  WeatherSettings,
 } from "../../engine/pro/types";
 import type { AssetFolderView, StatsView, StudioSelection, TreeViewNode } from "./viewTypes";
 import { toTree } from "./viewTypes";
@@ -25,6 +22,7 @@ import { StudioDock, type DockTab } from "./StudioDock";
 import { UIOverlayLayer } from "./UIOverlayLayer";
 import { UI_RESOURCES } from "../../engine/pro/uiResources";
 import { ModelImportDialog } from "./ModelImportDialog";
+import { ProjectSettingsDialog } from "./ProjectSettingsDialog";
 import type { TransformPatch } from "./TransformFields";
 import { TouchModeButton } from "../TouchModeButton";
 import {
@@ -142,9 +140,10 @@ interface StudioViewProps {
   project: Project;
   onExit: () => void;
   onNewProject?: () => void;
+  onThumbnail?: (thumbnail: string) => void;
 }
 
-export function StudioView({ project, onExit, onNewProject }: StudioViewProps) {
+export function StudioView({ project, onExit, onNewProject, onThumbnail }: StudioViewProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<GameEngine | null>(null);
   const importRef = useRef<HTMLInputElement>(null);
@@ -201,6 +200,9 @@ export function StudioView({ project, onExit, onNewProject }: StudioViewProps) {
   const [modelFiles, setModelFiles] = useState<File[] | null>(null);
   const [canBack, setCanBack] = useState(false);
   const [canForward, setCanForward] = useState(false);
+  const [coverPreview, setCoverPreview] = useState<string | undefined>(project.thumbnail);
+  const onThumbnailRef = useRef(onThumbnail);
+  onThumbnailRef.current = onThumbnail;
   const selHistory = useRef<string[]>([]);
   const selIndex = useRef(-1);
   const suppressHistory = useRef(false);
@@ -210,6 +212,22 @@ export function StudioView({ project, onExit, onNewProject }: StudioViewProps) {
     setToast(message);
     window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(null), 2400);
+  };
+
+  const captureCover = (silent = false) => {
+    const data = engineRef.current?.captureThumbnail();
+    if (!data) {
+      if (!silent) notify("Não foi possível capturar a cena atual");
+      return;
+    }
+    setCoverPreview(data);
+    onThumbnail?.(data);
+    if (!silent) notify("Capa do projeto atualizada");
+  };
+
+  const exitStudio = () => {
+    captureCover(true);
+    onExit();
   };
 
   const refresh = useCallback(() => {
@@ -272,7 +290,8 @@ export function StudioView({ project, onExit, onNewProject }: StudioViewProps) {
     let cancelled = false;
     let engine: GameEngine | null = null;
 
-    const boot = async () => {
+    let coverTimer = 0;
+  const boot = async () => {
       const saved = await loadProjectData(project.id);
       if (cancelled) return;
       const data = saved ?? createDefaultProject();
@@ -285,6 +304,13 @@ export function StudioView({ project, onExit, onNewProject }: StudioViewProps) {
             setReady(true);
             setRendererName(engine.getRendererName());
             refresh();
+            coverTimer = window.setTimeout(() => {
+              if (cancelled) return;
+              const thumbnail = engine?.captureThumbnail();
+              if (!thumbnail) return;
+              setCoverPreview(thumbnail);
+              onThumbnailRef.current?.(thumbnail);
+            }, 2500);
             const root = engine.getTree()[0];
             if (root) setExpanded(new Set([root.id]));
           },
@@ -327,6 +353,7 @@ export function StudioView({ project, onExit, onNewProject }: StudioViewProps) {
 
     return () => {
       cancelled = true;
+      window.clearTimeout(coverTimer);
       engineRef.current?.dispose();
       engineRef.current = null;
     };
@@ -625,6 +652,7 @@ export function StudioView({ project, onExit, onNewProject }: StudioViewProps) {
   };
 
   const saveProject = () => {
+    captureCover(true);
     void engine()?.save();
     notify("Projeto salvo");
   };
@@ -679,7 +707,7 @@ export function StudioView({ project, onExit, onNewProject }: StudioViewProps) {
         "sep",
         { label: "Importar modelo 3D…", action: () => modelInputRef.current?.click() },
         "sep",
-        { label: "Voltar ao Project Manager", action: onExit },
+        { label: "Voltar ao Project Manager", action: exitStudio },
       ],
     },
     {
@@ -835,7 +863,7 @@ export function StudioView({ project, onExit, onNewProject }: StudioViewProps) {
         </div>
         <div className="studio-menubar__controls">
           <TouchModeButton className="window-btn" />
-          <button type="button" className="icon-btn window-btn studio-exit-btn" onClick={onExit} aria-label="Fechar projeto" title="Fechar projeto"><IconClose size={18} /></button>
+          <button type="button" className="icon-btn window-btn studio-exit-btn" onClick={exitStudio} aria-label="Fechar projeto" title="Fechar projeto"><IconClose size={18} /></button>
         </div>
       </header>
 
@@ -1051,7 +1079,7 @@ export function StudioView({ project, onExit, onNewProject }: StudioViewProps) {
 
       {dialog ? (
         <div className="studio-dialog-scrim" onClick={() => setDialog(null)}>
-          <div className={`studio-dialog${dialog === "settings" || dialog === "scenes" ? " studio-dialog--wide" : ""}`} onClick={(event) => event.stopPropagation()}>
+          <div className={`studio-dialog${dialog === "settings" ? " studio-dialog--settings" : dialog === "scenes" ? " studio-dialog--wide" : ""}`} onClick={(event) => event.stopPropagation()}>
             <header>
               <h2>{dialog === "shortcuts" ? "Atalhos do Studio" : dialog === "about" ? "Sobre o Real Engine" : dialog === "scenes" ? "Gerenciar Cenas" : dialog === "docs" ? "Documentação da API" : "Configurações do Projeto"}</h2>
               <button type="button" className="panel-close" onClick={() => setDialog(null)} aria-label="Fechar"><IconClose size={15} /></button>
@@ -1079,7 +1107,7 @@ export function StudioView({ project, onExit, onNewProject }: StudioViewProps) {
                 <div className="about-studio__meta"><span>Versão 1.0.0</span><span>{rendererName}</span><span>Three.js r187</span></div>
               </div>
             ) : dialog === "settings" ? (
-              <SettingsDialog engine={engine()} scene={sceneSettings} render={renderSettings} onRefresh={refresh} onImportSkybox={() => skyboxInputRef.current?.click()} />
+              <ProjectSettingsDialog engine={engine()} scene={sceneSettings} render={renderSettings} cover={coverPreview} onRefresh={refresh} onImportSkybox={() => skyboxInputRef.current?.click()} onCaptureCover={() => captureCover()} onClose={() => setDialog(null)} />
             ) : dialog === "scenes" ? (
               <SceneManagerDialog engine={engine()} onRefresh={refresh} onClose={() => setDialog(null)} />
             ) : (
@@ -1162,143 +1190,6 @@ api.atmosphere.setClouds({ cloudSpeed: 1.2 })`}</pre>
 api.animation.playModel("Walk")
 api.animation.stopModel()`}</pre>
       <p>As configurações completas de céu, clima, renderização e física ficam em <strong>Projeto → Configurações do projeto</strong>.</p>
-    </div>
-  );
-}
-
-const SKY_PRESET_LABELS = { anime: "Anime", amanhecer: "Amanhecer", meiodia: "Meio-dia", entardecer: "Entardecer", noite: "Noite", tempestade: "Tempestade" } as const;
-
-function formatSkyTime(time: number): string {
-  const hours = Math.floor(time) % 24;
-  const minutes = Math.round((time - Math.floor(time)) * 60);
-  return `${String(hours).padStart(2, "0")}:${String(minutes === 60 ? 0 : minutes).padStart(2, "0")}`;
-}
-
-function applySkyPreset(
-  preset: keyof typeof SKY_PRESET_LABELS,
-  scene: SceneSettings,
-  setScene: (patch: Partial<SceneSettings>) => void,
-): void {
-  const presets: Record<keyof typeof SKY_PRESET_LABELS, { sky: Partial<SkySettings>; weather: Partial<WeatherSettings> }> = {
-    anime: { sky: { animeSky: true, timeOfDay: 10.5, zenithColor: "#1d5cb4", horizonColor: "#dff4ff", groundColor: "#a8d4ee", sunColor: "#fff6cf", cloudColor: "#fffdf4", cloudShadowColor: "#9fbce4", cloudCoverage: 0.52, cloudDensity: 1.35, cloudSpeed: 0.35, cloudScale: 0.025, cloudHeight: 70, cloudThickness: 34, haze: 0.1 }, weather: { mode: "clear", intensity: 0.35 } },
-    amanhecer: { sky: { animeSky: false, timeOfDay: 6.2, zenithColor: "#345a8a", horizonColor: "#f0b48c", sunColor: "#ffd0a0", haze: 0.42, cloudCoverage: 0.38 }, weather: { mode: "clear", intensity: 0.35 } },
-    meiodia: { sky: { animeSky: false, timeOfDay: 12, zenithColor: "#1e5fa8", horizonColor: "#b9d8ee", sunColor: "#fff2cf", haze: 0.22, cloudCoverage: 0.42 }, weather: { mode: "clear", intensity: 0.4 } },
-    entardecer: { sky: { animeSky: false, timeOfDay: 18.1, zenithColor: "#28395f", horizonColor: "#ef8b5b", sunColor: "#ff9d5c", haze: 0.38, cloudCoverage: 0.5 }, weather: { mode: "clear", intensity: 0.45 } },
-    noite: { sky: { animeSky: false, timeOfDay: 0.5, zenithColor: "#030816", horizonColor: "#18233b", groundColor: "#080b12", sunColor: "#9fb6ff", moonColor: "#dce6ff", moonIntensity: 0.8, starIntensity: 1.5, haze: 0.12, cloudCoverage: 0.06, cloudDensity: 0.5 }, weather: { mode: "clear", intensity: 0.2 } },
-    tempestade: { sky: { animeSky: false, timeOfDay: 15.5, zenithColor: "#202b38", horizonColor: "#596a78", sunColor: "#aab5c2", cloudColor: "#aab5c2", cloudShadowColor: "#6b7887", cloudCoverage: 0.58, cloudDensity: 1.25, cloudSpeed: 1.8, haze: 0.5 }, weather: { mode: "storm", intensity: 1.15, wind: 1.8, lightning: true } },
-  };
-  const selected = presets[preset];
-  setScene({ sky: { ...scene.sky, ...selected.sky }, weather: { ...scene.weather, ...selected.weather } });
-}
-
-function SettingsDialog({ engine, scene, render, onRefresh, onImportSkybox }: { engine: GameEngine | null; scene: SceneSettings | null; render: RenderSettings | null; onRefresh: () => void; onImportSkybox: () => void }) {
-  if (!engine || !scene || !render) return <p className="panel-empty">Carregando...</p>;
-  const setScene = (patch: Partial<SceneSettings>) => { engine.setSceneSettings(patch); onRefresh(); };
-  const setRender = (patch: Partial<RenderSettings>) => { engine.setRenderSettings(patch); onRefresh(); };
-  return (
-    <div className="settings-grid">
-      <section>
-        <h3>Renderização</h3>
-        <div className="prop-row"><span>Tonemapping</span><select className="prop-select" value={render.toneMapping} onChange={(event) => setRender({ toneMapping: event.target.value as RenderSettings["toneMapping"] })}>
-          <option value="none">Nenhum</option><option value="reinhard">Reinhard</option><option value="aces">ACES</option><option value="neutral">Neutral</option>
-        </select></div>
-        <div className="prop-row"><span>Exposição</span><input type="number" className="plain-number" step={0.05} value={render.exposure} onChange={(event) => setRender({ exposure: Number(event.target.value) })} /></div>
-        <div className="prop-row"><span>Sombras</span><select className="prop-select" value={render.shadowType} onChange={(event) => setRender({ shadowType: event.target.value as RenderSettings["shadowType"] })}>
-          <option value="basic">Basic</option><option value="pcf">PCF</option><option value="vsm">VSM</option>
-        </select></div>
-        <div className="prop-row"><span>Pixel ratio</span><input type="number" className="plain-number" min={0.5} max={3} step={0.25} value={render.pixelRatio} onChange={(event) => setRender({ pixelRatio: Math.min(3, Math.max(0.5, Number(event.target.value))) })} /></div>
-      </section>
-      <section>
-        <h3>Cena</h3>
-        <div className="prop-row"><span>Fundo</span><div className="color-field"><input type="color" value={scene.background} onChange={(event) => setScene({ background: event.target.value })} /><code>{scene.background.toUpperCase()}</code></div></div>
-        <div className="prop-row"><span>Luz ambiente</span><div className="color-field"><input type="color" value={scene.ambientColor} onChange={(event) => setScene({ ambientColor: event.target.value })} /><input type="number" className="plain-number" step={0.05} value={scene.ambientIntensity} onChange={(event) => setScene({ ambientIntensity: Number(event.target.value) })} /></div></div>
-        <div className="prop-row"><span>Névoa</span><button type="button" role="switch" aria-checked={scene.fogEnabled} className={`toggle toggle--sm${scene.fogEnabled ? " is-on" : ""}`} onClick={() => setScene({ fogEnabled: !scene.fogEnabled })}><span className="toggle__thumb" /></button></div>
-        {scene.fogEnabled ? <>
-          <div className="prop-row"><span>Cor da névoa</span><div className="color-field"><input type="color" value={scene.fogColor} onChange={(event) => setScene({ fogColor: event.target.value })} /><code>{scene.fogColor.toUpperCase()}</code></div></div>
-          <div className="prop-row"><span>Início / fim</span><div className="inline-actions"><input type="number" className="plain-number" value={scene.fogNear} onChange={(event) => setScene({ fogNear: Number(event.target.value) })} /><input type="number" className="plain-number" value={scene.fogFar} onChange={(event) => setScene({ fogFar: Number(event.target.value) })} /></div></div>
-        </> : null}
-        <div className="prop-row"><span>Grade</span><button type="button" role="switch" aria-checked={scene.gridVisible} className={`toggle toggle--sm${scene.gridVisible ? " is-on" : ""}`} onClick={() => setScene({ gridVisible: !scene.gridVisible })}><span className="toggle__thumb" /></button></div>
-        <div className="prop-row"><span>Célula (un.) / divisões</span><div className="inline-actions"><input type="number" className="plain-number" value={scene.gridSize} onChange={(event) => setScene({ gridSize: Number(event.target.value) })} /><input type="number" className="plain-number" value={scene.gridDivisions} onChange={(event) => setScene({ gridDivisions: Number(event.target.value) })} /></div></div>
-      </section>
-      <section className="settings-wide">
-        <h3>Atmosfera 3D</h3>
-        <div className="sky-controls">
-          <div className="sky-group skybox-group">
-            <h4>Skybox</h4>
-            <div className="prop-row"><span>Ativo</span><button type="button" role="switch" aria-checked={scene.skybox.enabled} className={`toggle toggle--sm${scene.skybox.enabled ? " is-on" : ""}`} onClick={() => setScene({ skybox: { ...scene.skybox, enabled: !scene.skybox.enabled } })} disabled={!scene.skybox.modelAssetId}><span className="toggle__thumb" /></button></div>
-            <div className="prop-row"><span>Modelo</span><select className="prop-select" value={scene.skybox.modelAssetId ?? ""} onChange={(event) => { const modelAssetId = event.target.value || null; setScene({ skybox: { ...scene.skybox, modelAssetId, enabled: Boolean(modelAssetId) } }); }}>
-              <option value="">Nenhum</option>
-              {(engine?.getAssets().models ?? []).map((model) => <option key={model.id} value={model.id}>{model.name}</option>)}
-            </select></div>
-            <button type="button" className="ghost-btn skybox-group__import" onClick={onImportSkybox}>{scene.skybox.modelAssetId ? "Substituir skybox…" : "Importar skybox…"}</button>
-            {scene.skybox.modelAssetId ? <>
-              <div className="prop-row"><span>Rotação</span><div className="sky-inline"><input className="sky-range" type="range" min={0} max={360} step={1} value={scene.skybox.rotation} onChange={(event) => setScene({ skybox: { ...scene.skybox, rotation: Number(event.target.value) } })} /><code>{Math.round(scene.skybox.rotation)}°</code></div></div>
-              <div className="prop-row"><span>Intensidade</span><input type="number" className="plain-number" min={0} max={3} step={0.05} value={scene.skybox.intensity} onChange={(event) => setScene({ skybox: { ...scene.skybox, intensity: Number(event.target.value) } })} /></div>
-              <p className="skybox-group__note">O skybox substitui o céu procedural. Ele não é adicionado como objeto da cena.</p>
-            </> : <p className="skybox-group__note">Importe um modelo GLB/GLTF de skybox ou escolha um modelo já importado.</p>}
-          </div>
-
-          <div className="sky-group">
-            <h4>Céu e ciclo</h4>
-            <div className="prop-row"><span>Atmosfera</span><button type="button" role="switch" aria-checked={scene.sky.enabled} className={`toggle toggle--sm${scene.sky.enabled ? " is-on" : ""}`} onClick={() => setScene({ sky: { ...scene.sky, enabled: !scene.sky.enabled } })}><span className="toggle__thumb" /></button></div>
-            <div className="prop-row"><span>Céu anime</span><button type="button" role="switch" aria-checked={scene.sky.animeSky} className={`toggle toggle--sm${scene.sky.animeSky ? " is-on" : ""}`} onClick={() => setScene({ sky: { ...scene.sky, animeSky: !scene.sky.animeSky } })}><span className="toggle__thumb" /></button></div>
-            {scene.sky.animeSky ? <div className="prop-row"><span>Rotação do céu</span><div className="sky-inline"><input className="sky-range" type="range" min={0} max={360} step={1} value={scene.sky.animeRotation} onChange={(event) => setScene({ sky: { ...scene.sky, animeRotation: Number(event.target.value) } })} /><code>{Math.round(scene.sky.animeRotation)}°</code></div></div> : null}
-            <div className="prop-row"><span>Hora</span><div className="sky-inline"><input className="sky-range" type="range" min={0} max={24} step={0.05} value={scene.sky.timeOfDay} onChange={(event) => setScene({ sky: { ...scene.sky, timeOfDay: Number(event.target.value) } })} /><code>{formatSkyTime(scene.sky.timeOfDay)}</code></div></div>
-            <div className="prop-row"><span>Ciclo automático</span><button type="button" role="switch" aria-checked={scene.sky.autoCycle} className={`toggle toggle--sm${scene.sky.autoCycle ? " is-on" : ""}`} onClick={() => setScene({ sky: { ...scene.sky, autoCycle: !scene.sky.autoCycle } })}><span className="toggle__thumb" /></button></div>
-            <div className="prop-row"><span>Velocidade do ciclo</span><input type="number" className="plain-number" min={0} max={8} step={0.1} value={scene.sky.cycleSpeed} onChange={(event) => setScene({ sky: { ...scene.sky, cycleSpeed: Number(event.target.value) } })} /></div>
-            <div className="prop-row"><span>Intensidade do sol</span><input type="number" className="plain-number" min={0} max={5} step={0.05} value={scene.sky.sunIntensity} onChange={(event) => setScene({ sky: { ...scene.sky, sunIntensity: Number(event.target.value) } })} /></div>
-            <div className="prop-row"><span>Intensidade da lua</span><input type="number" className="plain-number" min={0} max={3} step={0.05} value={scene.sky.moonIntensity} onChange={(event) => setScene({ sky: { ...scene.sky, moonIntensity: Number(event.target.value) } })} /></div>
-            <div className="prop-row"><span>Estrelas</span><input type="number" className="plain-number" min={0} max={3} step={0.05} value={scene.sky.starIntensity} onChange={(event) => setScene({ sky: { ...scene.sky, starIntensity: Number(event.target.value) } })} /></div>
-            <div className="prop-row"><span>Luz atmosférica</span><input type="number" className="plain-number" min={0} max={3} step={0.05} value={scene.sky.ambientIntensity} onChange={(event) => setScene({ sky: { ...scene.sky, ambientIntensity: Number(event.target.value) } })} /></div>
-            <div className="prop-row"><span>Neblina / horizonte</span><input type="number" className="plain-number" min={0} max={1} step={0.01} value={scene.sky.haze} onChange={(event) => setScene({ sky: { ...scene.sky, haze: Number(event.target.value) } })} /></div>
-          </div>
-
-          <div className="sky-group">
-            <h4>Cores</h4>
-            {([
-              ["Zênite", "zenithColor"], ["Horizonte", "horizonColor"], ["Solo", "groundColor"],
-              ["Sol", "sunColor"], ["Lua", "moonColor"], ["Nuvens", "cloudColor"], ["Sombra das nuvens", "cloudShadowColor"],
-            ] as Array<[string, keyof SkySettings]>).map(([label, key]) => (
-              <div className="prop-row" key={key}><span>{label}</span><div className="color-field"><input type="color" value={String(scene.sky[key])} onChange={(event) => setScene({ sky: { ...scene.sky, [key]: event.target.value } })} /><code>{String(scene.sky[key]).toUpperCase()}</code></div></div>
-            ))}
-          </div>
-
-          <div className="sky-group">
-            <h4>Nuvens volumétricas</h4>
-            <div className="prop-row"><span>Cobertura</span><div className="sky-inline"><input className="sky-range" type="range" min={0} max={1} step={0.01} value={scene.sky.cloudCoverage} onChange={(event) => setScene({ sky: { ...scene.sky, cloudCoverage: Number(event.target.value) } })} /><code>{Math.round(scene.sky.cloudCoverage * 100)}%</code></div></div>
-            <div className="prop-row"><span>Densidade</span><input type="number" className="plain-number" min={0} max={3} step={0.05} value={scene.sky.cloudDensity} onChange={(event) => setScene({ sky: { ...scene.sky, cloudDensity: Number(event.target.value) } })} /></div>
-            <div className="prop-row"><span>Velocidade</span><input type="number" className="plain-number" min={0} max={5} step={0.05} value={scene.sky.cloudSpeed} onChange={(event) => setScene({ sky: { ...scene.sky, cloudSpeed: Number(event.target.value) } })} /></div>
-            <div className="prop-row"><span>Escala</span><input type="number" className="plain-number" min={0.001} max={0.08} step={0.001} value={scene.sky.cloudScale} onChange={(event) => setScene({ sky: { ...scene.sky, cloudScale: Number(event.target.value) } })} /></div>
-            <div className="prop-row"><span>Altitude</span><input type="number" className="plain-number" min={20} max={400} step={1} value={scene.sky.cloudHeight} onChange={(event) => setScene({ sky: { ...scene.sky, cloudHeight: Number(event.target.value) } })} /></div>
-            <div className="prop-row"><span>Espessura</span><input type="number" className="plain-number" min={2} max={180} step={1} value={scene.sky.cloudThickness} onChange={(event) => setScene({ sky: { ...scene.sky, cloudThickness: Number(event.target.value) } })} /></div>
-          </div>
-
-          <div className="sky-group">
-            <h4>Clima</h4>
-            <div className="prop-row"><span>Modo</span><select className="prop-select" value={scene.weather.mode} onChange={(event) => setScene({ weather: { ...scene.weather, mode: event.target.value as WeatherMode } })}>
-              <option value="clear">Limpo</option><option value="cloudy">Nublado</option><option value="rain">Chuva</option><option value="snow">Neve</option><option value="storm">Tempestade</option>
-            </select></div>
-            <div className="prop-row"><span>Intensidade</span><div className="sky-inline"><input className="sky-range" type="range" min={0} max={1.5} step={0.01} value={scene.weather.intensity} onChange={(event) => setScene({ weather: { ...scene.weather, intensity: Number(event.target.value) } })} /><code>{Math.round(scene.weather.intensity * 100)}%</code></div></div>
-            <div className="prop-row"><span>Vento</span><input type="number" className="plain-number" min={0} max={3} step={0.05} value={scene.weather.wind} onChange={(event) => setScene({ weather: { ...scene.weather, wind: Number(event.target.value) } })} /></div>
-            <div className="prop-row"><span>Relâmpagos</span><button type="button" role="switch" aria-checked={scene.weather.lightning} className={`toggle toggle--sm${scene.weather.lightning ? " is-on" : ""}`} onClick={() => setScene({ weather: { ...scene.weather, lightning: !scene.weather.lightning } })}><span className="toggle__thumb" /></button></div>
-            <div className="sky-presets">
-              {(["anime", "amanhecer", "meiodia", "entardecer", "noite", "tempestade"] as const).map((preset) => (
-                <button key={preset} type="button" className="ghost-btn" onClick={() => applySkyPreset(preset, scene, setScene)}>{SKY_PRESET_LABELS[preset]}</button>
-              ))}
-            </div>
-          </div>
-        </div>
-      </section>
-      <section>
-        <h3>Física</h3>
-        <div className="prop-row"><span>Ativa</span><button type="button" role="switch" aria-checked={scene.physicsEnabled} className={`toggle toggle--sm${scene.physicsEnabled ? " is-on" : ""}`} onClick={() => setScene({ physicsEnabled: !scene.physicsEnabled })}><span className="toggle__thumb" /></button></div>
-        <div className="prop-row"><span>Gravidade</span><div className="inline-actions">
-          {[0, 1, 2].map((axis) => <input key={axis} type="number" className="plain-number" step={0.1} value={scene.gravity[axis]} onChange={(event) => { const gravity = [...scene.gravity] as [number, number, number]; gravity[axis] = Number(event.target.value); setScene({ gravity }); }} />)}
-        </div></div>
-        <div className="prop-row"><span>Iterações</span><input type="number" className="plain-number" min={1} max={30} value={scene.physicsIterations} onChange={(event) => setScene({ physicsIterations: Number(event.target.value) })} /></div>
-        <div className="prop-row"><span>Mostrar colisores</span><button type="button" role="switch" aria-checked={scene.physicsDebug} className={`toggle toggle--sm${scene.physicsDebug ? " is-on" : ""}`} onClick={() => setScene({ physicsDebug: !scene.physicsDebug })}><span className="toggle__thumb" /></button></div>
-        <div className="prop-row"><span>Prévia da câmera</span><button type="button" role="switch" aria-checked={scene.cameraPreview} className={`toggle toggle--sm${scene.cameraPreview ? " is-on" : ""}`} onClick={() => setScene({ cameraPreview: !scene.cameraPreview })}><span className="toggle__thumb" /></button></div>
-      </section>
     </div>
   );
 }

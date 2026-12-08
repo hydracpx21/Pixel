@@ -3,7 +3,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { TransformControls } from "three/examples/jsm/controls/TransformControls.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { sampleTrack } from "./AnimationPlayer";
-import { prepareModelFiles, type PreparedModel } from "./modelImport";
+import { modelAutoScale, prepareModelFiles, type PreparedModel } from "./modelImport";
 import { InfiniteGrid } from "./infiniteGrid";
 import { normalizeAtmosphere, SkyAtmosphere } from "./skySystem";
 import { PhysicsSystem } from "./PhysicsSystem";
@@ -993,6 +993,11 @@ export class GameEngine {
         const record = this.records.get(nodeId);
         if (!record || record.object !== target) return;
         const root = gltf.scene;
+        const autoScale = modelAutoScale(asset.dimensions);
+        const holder = new THREE.Group();
+        holder.name = root.name || "Model";
+        if (autoScale !== 1) holder.scale.setScalar(autoScale);
+        holder.add(root);
         root.traverse((child) => {
           child.userData.nodeId = nodeId;
           if (child instanceof THREE.Mesh) {
@@ -1007,7 +1012,7 @@ export class GameEngine {
           }
         });
         target.clear();
-        target.add(root);
+        target.add(holder);
 
         record.modelMixer?.stopAllAction();
         record.modelMixer?.uncacheRoot(root);
@@ -2256,6 +2261,7 @@ export class GameEngine {
     new GLTFLoader().load(
       asset.dataUrl,
       (gltf) => {
+        const autoScale = modelAutoScale(asset.dimensions);
         gltf.scene.traverse((child) => {
           if (child instanceof THREE.Mesh) {
             child.castShadow = true;
@@ -2266,7 +2272,10 @@ export class GameEngine {
             });
           }
         });
-        target.add(gltf.scene);
+        const holder = new THREE.Group();
+        if (autoScale !== 1) holder.scale.setScalar(autoScale);
+        holder.add(gltf.scene);
+        target.add(holder);
       },
       undefined,
       () => this.log(`Falha ao carregar modelo ${asset.name}`, "error"),
@@ -3035,6 +3044,89 @@ export class GameEngine {
       bodies: this.physics?.entries.size ?? this.countBodies(),
       nodes: this.activeScene.nodes.length,
     };
+  }
+
+  captureThumbnail(width = 640, height = 360): string | null {
+    if (this.disposed || !this.canvas.width || !this.canvas.height) return null;
+    const camera = this.getWorkspace() === "2d" ? this.editor2D : this.editor3D;
+    const hidden: Array<{ object: THREE.Object3D; visible: boolean }> = [];
+    const hide = (object: THREE.Object3D | null | undefined) => {
+      if (!object) return;
+      hidden.push({ object, visible: object.visible });
+      object.visible = false;
+    };
+    hide(this.grid3D.mesh);
+    hide(this.grid2D);
+    hide(this.transformHelper);
+    this.records.forEach((record) => hide(record.helper));
+    const controls = this.getWorkspace() === "2d" ? this.controls2D : this.controls3D;
+    const cameraState = {
+      position: camera.position.clone(),
+      quaternion: camera.quaternion.clone(),
+      zoom: camera instanceof THREE.OrthographicCamera ? camera.zoom : 1,
+      target: controls.target.clone(),
+    };
+    const box = new THREE.Box3();
+    this.records.forEach((record) => {
+      if (!record.object.visible || record.data.type === "root" || record.data.type === "camera" || record.data.type === "light") return;
+      const recordBox = new THREE.Box3().setFromObject(record.object);
+      if (!recordBox.isEmpty()) box.union(recordBox);
+    });
+    if (!box.isEmpty()) {
+      const center = box.getCenter(new THREE.Vector3());
+      const size = box.getSize(new THREE.Vector3());
+      if (camera instanceof THREE.OrthographicCamera) {
+        this.editor2D.position.set(center.x, center.y, 20);
+        this.editor2D.zoom = clamp(5 / Math.max(1, size.y, size.x * 0.5625), 0.2, 6);
+        this.editor2D.updateProjectionMatrix();
+        this.controls2D.target.set(center.x, center.y, 0);
+      } else {
+        const radius = Math.max(1, size.length() / 2);
+        this.editor3D.position.copy(center).addScaledVector(new THREE.Vector3(1, 0.42, 1).normalize(), radius * 3.6 + 5);
+        this.controls3D.target.copy(center);
+        this.editor3D.lookAt(center);
+      }
+    }
+    try {
+      this.renderFrame(camera);
+      const source = this.canvas;
+      const target = document.createElement("canvas");
+      target.width = width;
+      target.height = height;
+      const context = target.getContext("2d");
+      if (!context) return null;
+      const sourceAspect = source.width / source.height;
+      const targetAspect = width / height;
+      let sx = 0;
+      let sy = 0;
+      let sw = source.width;
+      let sh = source.height;
+      if (sourceAspect > targetAspect) {
+        sw = source.height * targetAspect;
+        sx = (source.width - sw) / 2;
+      } else {
+        sh = source.width / targetAspect;
+        sy = (source.height - sh) / 2;
+      }
+      context.drawImage(source, sx, sy, sw, sh, 0, 0, width, height);
+      const data = target.toDataURL("image/jpeg", 0.72);
+      return data.length > 160000 ? null : data;
+    } catch {
+      return null;
+    } finally {
+      hidden.forEach(({ object, visible }) => {
+        object.visible = visible;
+      });
+      camera.position.copy(cameraState.position);
+      camera.quaternion.copy(cameraState.quaternion);
+      if (camera instanceof THREE.OrthographicCamera) {
+        camera.zoom = cameraState.zoom;
+        camera.updateProjectionMatrix();
+      }
+      controls.target.copy(cameraState.target);
+      controls.update();
+      this.renderFrame(camera);
+    }
   }
 
   getRendererName(): string {

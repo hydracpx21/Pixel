@@ -183,13 +183,13 @@ export function ModelImportDialog({ files, onCancel, onConfirm }: ModelImportDia
             </div>
             <aside className="model-import__info">
               <section>
-                <h3>Dimensões originais</h3>
+                <h3>Dimensões no editor</h3>
                 <div className="model-import__dimensions">
                   <div><span>Largura X</span><strong>{formatDimension(prepared.dimensions[0])}</strong></div>
                   <div><span>Altura Y</span><strong>{formatDimension(prepared.dimensions[1])}</strong></div>
                   <div><span>Profundidade Z</span><strong>{formatDimension(prepared.dimensions[2])}</strong></div>
                 </div>
-                <p className="model-import__note">Escala 1:1 preservada. O modelo não é reduzido, normalizado ou centralizado automaticamente.</p>
+                <p className="model-import__note">Modelos muito grandes ou muito pequenos são ajustados automaticamente para caber no palco. Use a escala do nó para refinar.</p>
               </section>
 
               <section>

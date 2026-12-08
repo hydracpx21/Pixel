@@ -91,7 +91,20 @@ export default function App() {
   const view = history[historyIndex];
 
   useEffect(() => {
-    localStorage.setItem(PROJECTS_KEY, JSON.stringify(projects));
+    try {
+      localStorage.setItem(PROJECTS_KEY, JSON.stringify(projects));
+    } catch {
+      try {
+        const slim = projects.map((project) => {
+          const copy = { ...project };
+          delete copy.thumbnail;
+          return copy;
+        });
+        localStorage.setItem(PROJECTS_KEY, JSON.stringify(slim));
+      } catch {
+        /* project data still lives in IndexedDB */
+      }
+    }
   }, [projects]);
 
   useEffect(() => {
@@ -172,6 +185,14 @@ export default function App() {
     notify(`Projeto “${project.name}” excluído`);
   };
 
+  const updateProjectThumbnail = (projectId: string, thumbnail: string) => {
+    setProjects((current) =>
+      current.map((project) =>
+        project.id === projectId ? { ...project, thumbnail, updatedLabel: nowLabel() } : project,
+      ),
+    );
+  };
+
   const openProject = (project: Project) => {
     setModal(null);
     setStudioProject(project);
@@ -208,6 +229,7 @@ export default function App() {
         updatedLabel: "Agora",
         kind: manifest.kind === "2D" ? "2D" : "3D",
         cover: manifest.cover ?? "cityNight",
+        thumbnail: typeof manifest.thumbnail === "string" && manifest.thumbnail.startsWith("data:image/") ? manifest.thumbnail : undefined,
         template: manifest.template ?? "empty",
       };
       setProjects((current) => [project, ...current]);
@@ -235,6 +257,7 @@ export default function App() {
         updatedLabel: "Agora",
         kind: record.kind === "2D" ? "2D" : "3D",
         cover: record.cover ?? "cityNight",
+        thumbnail: typeof record.thumbnail === "string" && record.thumbnail.startsWith("data:image/") ? record.thumbnail : undefined,
         template: record.template ?? "sandbox",
       };
       setProjects((current) => [project, ...current]);
@@ -274,12 +297,14 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [view, historyIndex, studioProject, modal]);
 
+  const heroProject = projects.find((project) => project.thumbnail);
+
   const renderView = () => {
     switch (view) {
       case "inicio":
         return (
           <div className="home">
-            <HeroBanner />
+            <HeroBanner cover={heroProject?.thumbnail} projectName={heroProject?.name} />
             <QuickActions
               onNew={() => setModal({ kind: "new" })}
               onOpen={() => setModal({ kind: "open" })}
@@ -332,6 +357,7 @@ export default function App() {
               project={studioProject}
               onExit={() => setStudioProject(null)}
               onNewProject={() => { setStudioProject(null); setModal({ kind: "new" }); }}
+              onThumbnail={(thumbnail) => updateProjectThumbnail(studioProject.id, thumbnail)}
             />
           </Suspense>
         </div>

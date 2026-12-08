@@ -9,6 +9,7 @@ export interface Project {
   updatedLabel: string;
   kind: ProjectKind;
   cover: CoverId;
+  thumbnail?: string;
   template: string;
 }
 

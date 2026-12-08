@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Project } from "../data/projects";
 import { ProjectCover } from "./ProjectCover";
 import {
+  IconCamera,
   IconClock,
   IconDots,
   IconFolder,
@@ -59,7 +60,8 @@ export function ProjectCard({ project, onOpen, onDuplicate, onDelete, onShowFold
       aria-label={`Abrir ${project.name}`}
     >
       <div className="project-card__thumb">
-        <ProjectCover cover={project.cover} className="project-card__cover" />
+        <ProjectCover cover={project.cover} thumbnail={project.thumbnail} className="project-card__cover" />
+        {project.thumbnail ? <span className="project-card__scene-tag"><IconCamera size={12} /> Cena atual</span> : null}
         <span className="project-card__badge">{project.kind}</span>
         <span className="project-card__shade" />
       </div>
