@@ -33,7 +33,6 @@ const TABS: Array<{ id: DockTab; label: string }> = [
 
 const DEFAULT_LAYOUT: Array<{ id: DockTab; width: number; minimized: boolean }> = [
   { id: "arquivos", width: 440, minimized: false },
-  { id: "animacao", width: 560, minimized: false },
 ];
 
 const LAYOUT_KEY = "pixel_studio_dock_layout_v2";
@@ -107,19 +106,20 @@ export function StudioDock({
     localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout));
   }, [layout]);
 
+  const singlePanel = (id: DockTab, current: Array<{ id: DockTab; width: number; minimized: boolean }>) => {
+    const existing = current.find((panel) => panel.id === id);
+    return [{ id, width: existing?.width ?? 460, minimized: false }];
+  };
+
   useEffect(() => {
     setActive(tab);
     if (!open) return;
-    setLayout((current) => current.some((panel) => panel.id === tab)
-      ? current.map((panel) => (panel.id === tab ? { ...panel, minimized: false } : panel))
-      : [...current, { id: tab, width: 460, minimized: false }]);
+    setLayout((current) => singlePanel(tab, current));
   }, [tab, open]);
 
   const openPanel = (id: DockTab) => {
     setActive(id);
-    setLayout((current) => current.some((panel) => panel.id === id)
-      ? current.map((panel) => (panel.id === id ? { ...panel, minimized: false } : panel))
-      : [...current, { id, width: 460, minimized: false }]);
+    setLayout((current) => singlePanel(id, current));
     if (!open) onTab(id);
   };
 
