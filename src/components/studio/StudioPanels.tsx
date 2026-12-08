@@ -10,6 +10,7 @@ import {
   type TextureAsset,
 } from "../../engine/pro/types";
 import { TransformFields, type TransformPatch } from "./TransformFields";
+import { SelectBox } from "./SelectBox";
 import type { NodeViewSelection, StatsView, StudioSelection, TreeViewNode } from "./viewTypes";
 import {
   IconBolt,
@@ -349,17 +350,12 @@ export function ManipulatePanel({
       <div className="manipulate__options">
         <div className="manipulate__row">
           <span>Espaço:</span>
-          <select value={space} onChange={(event) => onSpace(event.target.value as "world" | "local")}>
-            <option value="world">Global</option>
-            <option value="local">Local</option>
-          </select>
+          <SelectBox className="manipulate__select" value={space} onChange={(next) => onSpace(next as "world" | "local")} options={[{ value: "world", label: "Global" }, { value: "local", label: "Local" }]} />
         </div>
         <div className="manipulate__row">
           <span>Snap:</span>
           <label className="mini-check"><input type="checkbox" checked={snap} onChange={() => onSnap(!snap)} /><span /></label>
-          <select value={snapStep} onChange={(event) => onSnapStep(Number(event.target.value))} disabled={!snap}>
-            {[0.1, 0.25, 0.5, 1].map((step) => <option key={step} value={step}>{step}</option>)}
-          </select>
+          <SelectBox className="manipulate__select" value={String(snapStep)} onChange={(next) => onSnapStep(Number(next))} disabled={!snap} options={[0.1, 0.25, 0.5, 1].map((step) => ({ value: String(step), label: String(step) }))} />
         </div>
       </div>
       <button type="button" className="section-toggle" onClick={() => setOpen((value) => !value)}>

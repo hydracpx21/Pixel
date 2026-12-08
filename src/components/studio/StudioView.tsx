@@ -18,7 +18,8 @@ import type {
 import type { AssetFolderView, StatsView, StudioSelection, TreeViewNode } from "./viewTypes";
 import { toTree } from "./viewTypes";
 import { HierarchyPanel, InspectorPanel } from "./StudioPanels";
-import { StudioDock, type DockTab } from "./StudioDock";
+import { ScriptsPanel, StudioDock, type DockTab } from "./StudioDock";
+import { SelectBox } from "./SelectBox";
 import { UIOverlayLayer } from "./UIOverlayLayer";
 import { UI_RESOURCES } from "../../engine/pro/uiResources";
 import { ModelImportDialog } from "./ModelImportDialog";
@@ -176,6 +177,7 @@ export function StudioView({ project, onExit, onNewProject, onThumbnail }: Studi
   const [canRedo, setCanRedo] = useState(false);
   const [lastNodeId, setLastNodeId] = useState<string | null>(null);
   const [dockTab, setDockTab] = useState<DockTab>("arquivos");
+  const [workspaceView, setWorkspaceView] = useState<"scene" | "scripts">("scene");
   const isCompactViewport = () => window.matchMedia("(max-width: 820px)").matches;
   const [compact, setCompact] = useState(isCompactViewport);
   const [panels, setPanels] = useState(() => {
@@ -875,10 +877,10 @@ export function StudioView({ project, onExit, onNewProject, onThumbnail }: Studi
           ))}
         </nav>
         <div className="studio-workspaces" role="tablist" aria-label="Workspaces">
-          <button type="button" role="tab" aria-selected={workspace === "2d"} className={workspace === "2d" ? "is-active" : ""} onClick={() => { engine()?.setWorkspace("2d"); refresh(); }}><IconGrid size={16} /><span>UI</span></button>
-          <button type="button" role="tab" aria-selected={workspace === "3d"} className={workspace === "3d" ? "is-active" : ""} onClick={() => { engine()?.setWorkspace("3d"); refresh(); }}><IconCube size={16} /><span>3D</span></button>
-          <button type="button" role="tab" onClick={() => { setPanels((current) => ({ ...current, dock: true })); setDockTab("scripts"); }}><IconCode size={16} /><span>Scripts</span></button>
-          <button type="button" role="tab" aria-selected={playing} className={playing ? "is-active" : ""} onClick={() => { engine()?.play(); refresh(); }}><IconMonitor size={16} /><span>Jogo</span></button>
+          <button type="button" role="tab" aria-selected={workspace === "2d" && workspaceView === "scene"} className={workspace === "2d" && workspaceView === "scene" ? "is-active" : ""} onClick={() => { setWorkspaceView("scene"); engine()?.setWorkspace("2d"); refresh(); }}><IconGrid size={16} /><span>UI</span></button>
+          <button type="button" role="tab" aria-selected={workspace === "3d" && workspaceView === "scene"} className={workspace === "3d" && workspaceView === "scene" ? "is-active" : ""} onClick={() => { setWorkspaceView("scene"); engine()?.setWorkspace("3d"); refresh(); }}><IconCube size={16} /><span>3D</span></button>
+          <button type="button" role="tab" aria-selected={workspaceView === "scripts"} className={workspaceView === "scripts" ? "is-active" : ""} onClick={() => { setWorkspaceView("scripts"); setPanels((current) => ({ ...current, dock: false })); }}><IconCode size={16} /><span>Scripts</span></button>
+          <button type="button" role="tab" aria-selected={playing && workspaceView === "scene"} className={playing && workspaceView === "scene" ? "is-active" : ""} onClick={() => { setWorkspaceView("scene"); engine()?.play(); refresh(); }}><IconMonitor size={16} /><span>Jogo</span></button>
         </div>
         <div className="studio-menubar__transport">
           <button type="button" className={`transport-btn transport-btn--play${playing && !paused ? " is-active" : ""}`} onClick={() => engine()?.play()} title="Executar (Espaço)" aria-label="Executar"><IconPlay size={17} /></button>
@@ -895,7 +897,7 @@ export function StudioView({ project, onExit, onNewProject, onThumbnail }: Studi
         <div className="studio-mobile-scrim" onClick={() => setPanels({ left: false, right: false, dock: false })} />
       ) : null}
 
-      <div className="studio__main" style={{ gridTemplateColumns: compact ? "minmax(0, 1fr)" : `${panels.left ? panelSizes.left : 0}px minmax(0, 1fr) ${panels.right ? panelSizes.right : 0}px` }}>
+      <div className={`studio__main${workspaceView === "scripts" ? " is-hidden" : ""}`} style={{ gridTemplateColumns: compact ? "minmax(0, 1fr)" : `${panels.left ? panelSizes.left : 0}px minmax(0, 1fr) ${panels.right ? panelSizes.right : 0}px` }}>
         {panels.left ? (
           <div className="studio__left">
             {tree ? (
@@ -1002,10 +1004,13 @@ export function StudioView({ project, onExit, onNewProject, onThumbnail }: Studi
           <section className={`viewport${dropActive ? " is-drop-active" : ""}`} onDragOver={(event) => { event.preventDefault(); setDropActive(true); }} onDragLeave={() => setDropActive(false)} onDrop={handleViewportDrop}>
             <div className="viewport__canvas-wrap">
               <div className="viewport__overlay-tools">
-                <select className="viewport__chip" value={engine()?.getActiveCameraId() ?? ""} onChange={(event) => { engine()?.setActiveCamera(event.target.value || null); refresh(); }} aria-label="Câmera ativa">
-                  <option value="">Nenhuma câmera ativa</option>
-                  {cameras.map((camera) => <option key={camera.id} value={camera.id}>{camera.name}</option>)}
-                </select>
+                <SelectBox
+                  className="viewport__chip"
+                  value={engine()?.getActiveCameraId() ?? ""}
+                  onChange={(next) => { engine()?.setActiveCamera(next || null); refresh(); }}
+                  ariaLabel="Câmera ativa"
+                  options={[{ value: "", label: "Nenhuma câmera ativa" }, ...cameras.map((camera) => ({ value: camera.id, label: camera.name }))]}
+                />
                 <button type="button" className={`viewport__chip${sceneSettings?.cameraPreview ? " is-active" : ""}`} onClick={toggleCameraPreview}>{sceneSettings?.cameraPreview ? "Câmera do jogo" : "Perspectiva"}</button>
               </div>
               <canvas ref={canvasRef} className="viewport__canvas" />
@@ -1068,8 +1073,14 @@ export function StudioView({ project, onExit, onNewProject, onThumbnail }: Studi
         ) : null}
       </div>
 
+      {workspaceView === "scripts" ? (
+        <div className="studio__scripts-workspace">
+          <ScriptsPanel engine={engine()} selection={selection} onRefresh={refresh} onNotify={notify} full />
+        </div>
+      ) : null}
+
       <StudioDock
-        open={panels.dock}
+        open={panels.dock && workspaceView === "scene"}
         status={status}
         tone={tone}
         tab={dockTab}
@@ -1096,6 +1107,7 @@ export function StudioView({ project, onExit, onNewProject, onThumbnail }: Studi
         onNotify={notify}
         onModelFiles={(files) => setModelFiles(files)}
         height={panelSizes.dock}
+        hidden={workspaceView === "scripts"}
         onResizeStart={beginDockResize}
       />
 

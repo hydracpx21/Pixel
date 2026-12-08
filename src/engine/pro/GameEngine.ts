@@ -4642,6 +4642,7 @@ export class GameEngine {
     for (const model of this.project.assets.models) {
       model.scripts = (model.scripts ?? []).filter((scriptId) => scriptId !== id);
     }
+    this.scriptInstances = this.scriptInstances.filter((instance) => instance.assetId !== id);
     if (this.selectedAsset?.assetId === id) this.selectNode(null);
     this.emitAssets();
     this.callbacks.onSelection?.(this.getSelection());
@@ -5597,14 +5598,104 @@ export class GameEngine {
   }
 }
 
-const DEFAULT_SCRIPT = `// Script de nó. Use api.node, api.input e api.scene.
+const DEFAULT_SCRIPT = `// Controlador principal do objeto.
+// O editor aceita quantas linhas forem necessárias: escreva sistemas completos aqui.
+
+const CONFIG = {
+  velocidade: 4.5,
+  velocidadeCorrida: 7.5,
+  forcaPulo: 7,
+  gravidade: -20,
+  alturaChao: 0,
+  suavidadeGiro: 10,
+  vidaMaxima: 100,
+};
+
+const estado = {
+  vida: CONFIG.vidaMaxima,
+  velocidadeY: 0,
+  noChao: true,
+  correndo: false,
+  tempo: 0,
+  pontuacao: 0,
+};
+
+function limitar(valor, minimo, maximo) {
+  return Math.max(minimo, Math.min(maximo, valor));
+}
+
+function aproximar(atual, alvo, velocidade, delta) {
+  return atual + (alvo - atual) * Math.min(1, velocidade * delta);
+}
+
+function lerEntrada(api) {
+  const horizontal = api.input.axis("KeyA", "KeyD") + api.input.axis("ArrowLeft", "ArrowRight");
+  const vertical = api.input.axis("KeyS", "KeyW") + api.input.axis("ArrowDown", "ArrowUp");
+  return {
+    horizontal: limitar(horizontal, -1, 1),
+    vertical: limitar(vertical, -1, 1),
+    pulo: api.input.justPressed("Space"),
+    correr: api.input.isDown("ShiftLeft") || api.input.isDown("ShiftRight"),
+  };
+}
+
+function mover(api, entrada, delta) {
+  const velocidade = entrada.correr ? CONFIG.velocidadeCorrida : CONFIG.velocidade;
+  const alvoX = entrada.horizontal * velocidade;
+  const alvoZ = entrada.vertical * velocidade;
+  const posicao = api.node.position;
+
+  api.node.setPosition(
+    posicao[0] + alvoX * delta,
+    posicao[1],
+    posicao[2] + alvoZ * delta,
+  );
+
+  if (Math.abs(alvoX) + Math.abs(alvoZ) > 0.01) {
+    const angulo = Math.atan2(alvoX, alvoZ) * 180 / Math.PI;
+    const rotacao = api.node.rotation;
+    api.node.setRotation(rotacao[0], aproximar(rotacao[1], angulo, CONFIG.suavidadeGiro, delta), rotacao[2]);
+  }
+}
+
+function aplicarFisica(api, entrada, delta) {
+  const posicao = api.node.position;
+
+  if (entrada.pulo && estado.noChao) {
+    estado.velocidadeY = CONFIG.forcaPulo;
+    estado.noChao = false;
+  }
+
+  estado.velocidadeY += CONFIG.gravidade * delta;
+  const proximaY = posicao[1] + estado.velocidadeY * delta;
+
+  if (proximaY <= CONFIG.alturaChao) {
+    estado.velocidadeY = 0;
+    estado.noChao = true;
+    api.node.setPosition(posicao[0], CONFIG.alturaChao, posicao[2]);
+  } else {
+    api.node.setPosition(posicao[0], proximaY, posicao[2]);
+  }
+}
+
 return {
   start(api) {
-    api.log("Iniciado em " + api.node.name);
+    estado.vida = CONFIG.vidaMaxima;
+    estado.tempo = 0;
+    api.log("Controlador iniciado em " + api.node.name);
   },
-  update(api, dt) {
-    const p = api.node.position;
-    api.node.setPosition(p[0], p[1], p[2]);
+
+  update(api, delta) {
+    estado.tempo += delta;
+    estado.correndo = api.input.isDown("ShiftLeft") || api.input.isDown("ShiftRight");
+
+    const entrada = lerEntrada(api);
+    mover(api, entrada, delta);
+    aplicarFisica(api, entrada, delta);
+
+    if (estado.vida <= 0) {
+      api.log("Objeto derrotado. Reinicie a cena para tentar novamente.");
+    }
   },
 };`;
 

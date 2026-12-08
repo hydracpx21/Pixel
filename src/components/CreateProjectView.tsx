@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { TouchModeButton } from "./TouchModeButton";
+import { SelectBox } from "./studio/SelectBox";
 import { Preview2D, PreviewLandscape } from "../art/CreateArt";
 import type { ProjectKind } from "../data/projects";
 import {
   IconArrowLeft,
   IconCheck,
-  IconChevronDown,
   IconClose,
   IconCode,
   IconCube,
@@ -207,38 +207,26 @@ export function CreateProjectView({ onCancel, onCreate }: CreateProjectViewProps
             <label className="create-label" htmlFor="project-renderer">
               Renderizador Gráfico
             </label>
-            <div className="select-field">
-              <span className="select-field__icon">
-                <IconMonitor size={20} />
-              </span>
-              <select id="project-renderer" value={renderer} onChange={(event) => setRenderer(event.target.value)}>
-                {RENDERERS.map((option) => (
-                  <option key={option}>{option}</option>
-                ))}
-              </select>
-              <span className="select-field__chevron">
-                <IconChevronDown size={18} />
-              </span>
-            </div>
+            <SelectBox
+              className="create-select"
+              value={renderer}
+              onChange={setRenderer}
+              leading={<span className="select-field__icon"><IconMonitor size={20} /></span>}
+              options={RENDERERS.map((option) => ({ value: option, label: option }))}
+            />
           </div>
 
           <div className="create-field">
             <label className="create-label" htmlFor="project-language">
               Linguagem de Programação
             </label>
-            <div className="select-field">
-              <span className="select-field__icon">
-                <IconCode size={20} />
-              </span>
-              <select id="project-language" value={language} onChange={(event) => setLanguage(event.target.value)}>
-                {LANGUAGES.map((option) => (
-                  <option key={option}>{option}</option>
-                ))}
-              </select>
-              <span className="select-field__chevron">
-                <IconChevronDown size={18} />
-              </span>
-            </div>
+            <SelectBox
+              className="create-select"
+              value={language}
+              onChange={setLanguage}
+              leading={<span className="select-field__icon"><IconCode size={20} /></span>}
+              options={LANGUAGES.map((option) => ({ value: option, label: option }))}
+            />
           </div>
 
         </div>

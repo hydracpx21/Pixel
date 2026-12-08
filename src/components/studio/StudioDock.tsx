@@ -21,6 +21,7 @@ import {
   IconPlus,
   IconSave,
   IconStop,
+  IconTrash,
 } from "../icons";
 
 export type DockTab = "arquivos" | "cenas" | "plugins" | "materiais" | "console" | "depurador" | "animacao" | "shader" | "scripts" | "fisica" | "2d";
@@ -34,7 +35,6 @@ const TABS: Array<{ id: DockTab; label: string }> = [
   { id: "materiais", label: "Materiais" },
   { id: "console", label: "Saída" },
   { id: "depurador", label: "Depurador" },
-  { id: "scripts", label: "Scripts" },
   { id: "shader", label: "Shaders" },
   { id: "fisica", label: "Física" },
 ];
@@ -85,11 +85,12 @@ interface StudioDockProps {
   onNotify: (message: string) => void;
   onModelFiles?: (files: File[]) => void;
   height?: number;
+  hidden?: boolean;
   onResizeStart?: (event: { clientY: number; preventDefault: () => void }) => void;
 }
 
 export function StudioDock({
-  open, status, tone, tab, onTab, onClose, engine, logs, animations, selection, stats, playing, paused, physics, sceneSettings, onRefresh, onNotify, onModelFiles, height, onResizeStart,
+  open, status, tone, tab, onTab, onClose, engine, logs, animations, selection, stats, playing, paused, physics, sceneSettings, onRefresh, onNotify, onModelFiles, height, hidden = false, onResizeStart,
 }: StudioDockProps) {
   const [layout, setLayout] = useState<Array<{ id: DockTab; width: number; minimized: boolean }>>(() => {
     try {
@@ -192,6 +193,8 @@ export function StudioDock({
     if (id === "scripts") return <ScriptsPanel engine={engine} selection={selection} onRefresh={onRefresh} onNotify={onNotify} />;
     return <PhysicsTab engine={engine} physics={physics} settings={sceneSettings} playing={playing} paused={paused} onRefresh={onRefresh} />;
   };
+
+  if (hidden) return null;
 
   return (
     <section className={`studio-dock${open ? "" : " studio-dock--closed"}`} style={open && height ? { height } : undefined}>
@@ -363,7 +366,7 @@ function DebuggerPanel({ engine, stats, physics, sceneSettings, selection }: { e
   );
 }
 
-function ScriptsPanel({ engine, selection, onRefresh, onNotify }: { engine: GameEngine | null; selection: StudioSelection | null; onRefresh: () => void; onNotify: (message: string) => void }) {
+export function ScriptsPanel({ engine, selection, onRefresh, onNotify, full = false }: { engine: GameEngine | null; selection: StudioSelection | null; onRefresh: () => void; onNotify: (message: string) => void; full?: boolean }) {
   const scripts = engine?.getAssets().scripts ?? [];
   const selectedAssetScript = selection?.kind === "asset" && selection.assetKind === "scripts" ? selection.id : null;
   const [activeId, setActiveId] = useState<string | null>(selectedAssetScript);
@@ -401,6 +404,14 @@ function ScriptsPanel({ engine, selection, onRefresh, onNotify }: { engine: Game
     onNotify("Script criado");
   };
 
+  const remove = (script: { id: string; name: string }) => {
+    if (!window.confirm(`Excluir o script ${script.name}?`)) return;
+    engine?.deleteScript(script.id);
+    if (activeId === script.id) setActiveId(null);
+    onRefresh();
+    onNotify("Script excluído");
+  };
+
   const attachNode = () => {
     if (!active || !selectedNode) return;
     engine?.addScriptToNode(selectedNode.id, active.id);
@@ -433,7 +444,7 @@ function ScriptsPanel({ engine, selection, onRefresh, onNotify }: { engine: Game
 
   const lines = Math.max(1, draft.split("\n").length);
   return (
-    <div className="scripts-editor">
+    <div className={`scripts-editor${full ? " scripts-editor--full" : ""}`}>
       <aside className="scripts-editor__list">
         <div className="scripts-editor__list-head">
           <strong>JavaScript</strong>
@@ -441,11 +452,14 @@ function ScriptsPanel({ engine, selection, onRefresh, onNotify }: { engine: Game
         </div>
         {scripts.length === 0 ? <p className="panel-empty">Nenhum script. Crie um para programar o jogo.</p> : null}
         {scripts.map((script) => (
-          <button key={script.id} type="button" className={`scripts-editor__item${script.id === active?.id ? " is-active" : ""}`} onClick={() => setActiveId(script.id)}>
-            <IconCode size={13} />
-            <span>{script.name}</span>
-            <i className={script.compileError ? "is-error" : "is-ok"} />
-          </button>
+          <div key={script.id} className="scripts-editor__row">
+            <button type="button" className={`scripts-editor__item${script.id === active?.id ? " is-active" : ""}`} onClick={() => setActiveId(script.id)}>
+              <IconCode size={13} />
+              <span>{script.name}</span>
+              <i className={script.compileError ? "is-error" : "is-ok"} />
+            </button>
+            <button type="button" className="scripts-editor__trash" onClick={() => remove(script)} title={`Excluir ${script.name}`} aria-label={`Excluir ${script.name}`}><IconTrash size={13} /></button>
+          </div>
         ))}
       </aside>
       <section className="scripts-editor__main">

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { GameEngine } from "../../engine/pro/GameEngine";
 import type { AnimationClip, AnimTrack, BoneTransform, Keyframe, TrackProperty } from "../../engine/pro/types";
+import { SelectBox } from "./SelectBox";
 import { sampleTrack } from "../../engine/pro/AnimationPlayer";
 import type { StudioSelection } from "./viewTypes";
 import {
@@ -407,10 +408,12 @@ export function AnimationStudio({ engine, clips, selection, onRefresh, onNotify 
           <div className="anim-rig anim-rig--pro">
             <aside className="anim-rig__models">
               <h3>Modelo e esqueleto</h3>
-              <select value={boneNodeId ?? ""} onChange={(event) => { setBoneNodeId(event.target.value || null); setSelectedBone(null); }}>
-                <option value="">Selecionar modelo...</option>
-                {engine?.getSceneNodes().filter((node) => node.mesh?.modelAssetId).map((node) => <option key={node.id} value={node.id}>{node.name}</option>)}
-              </select>
+              <SelectBox
+                value={boneNodeId ?? ""}
+                onChange={(next) => { setBoneNodeId(next || null); setSelectedBone(null); }}
+                placeholder="Selecionar modelo..."
+                options={[{ value: "", label: "Selecionar modelo..." }, ...(engine?.getSceneNodes().filter((node) => node.mesh?.modelAssetId).map((node) => ({ value: node.id, label: node.name })) ?? [])]}
+              />
               {!boneNodeId ? <p className="panel-empty">Selecione um modelo com malha para editar o esqueleto.</p> : (
                 <>
                   <div className="anim-rig__stats">
@@ -492,11 +495,7 @@ export function AnimationStudio({ engine, clips, selection, onRefresh, onNotify 
                         <span>{skinInfo.bones} ossos no skin</span>
                       </div>
                       <label>Modo
-                        <select value={weightMode} onChange={(event) => setWeightMode(event.target.value as typeof weightMode)}>
-                          <option value="add">Adicionar</option>
-                          <option value="subtract">Remover</option>
-                          <option value="normalize">Normalizar</option>
-                        </select>
+                        <SelectBox value={weightMode} onChange={(next) => setWeightMode(next as typeof weightMode)} options={[{ value: "add", label: "Adicionar" }, { value: "subtract", label: "Remover" }, { value: "normalize", label: "Normalizar" }]} />
                       </label>
                       <label>Raio <input type="range" min={0.005} max={0.5} step={0.005} value={weightRadius} onChange={(event) => setWeightRadius(Number(event.target.value))} /><code>{Math.round(weightRadius * 100)}%</code></label>
                       <label>Força <input type="range" min={0.01} max={1} step={0.01} value={weightStrength} onChange={(event) => setWeightStrength(Number(event.target.value))} /><code>{weightStrength.toFixed(2)}</code></label>
@@ -595,7 +594,7 @@ export function AnimationStudio({ engine, clips, selection, onRefresh, onNotify 
             <>
               <div className="anim-inspector__title"><IconBolt size={13} /> Keyframe <code>{formatTime(selectedKey.time)}</code></div>
               <label>Tempo<input type="number" step={0.01} min={0} max={clip.duration} value={selectedKey.time} onChange={(event) => updateKeyTime(Number(event.target.value))} /></label>
-              <label>Interpolação<select value={selectedKey.easing} onChange={(event) => updateKeyEasing(event.target.value as Keyframe["easing"])}>{EASINGS.map((easing) => <option key={easing.value} value={easing.value}>{easing.label}</option>)}</select></label>
+              <label>Interpolação<SelectBox value={selectedKey.easing} onChange={(next) => updateKeyEasing(next as Keyframe["easing"])} options={EASINGS.map((easing) => ({ value: easing.value, label: easing.label }))} /></label>
               <div className="anim-inspector__value"><span>Valor</span>{keyValueEditor()}</div>
               <button type="button" className="anim-icon-btn" onClick={() => { engine?.removeKeyframe(clip.id, selectedTrack.id, selectedKey.id); setSelectedKeyId(null); onRefresh(); }} title="Excluir keyframe"><IconTrash size={13} /></button>
             </>

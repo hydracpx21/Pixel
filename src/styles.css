@@ -2796,3 +2796,36 @@ textarea {
   outline: 2px solid #3b82f6;
   outline-offset: 1px;
 }
+
+.create-field .select-field.create-select {
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+  justify-content: flex-start;
+  padding: 0 46px;
+  color: #ececf2;
+  font-size: 15px;
+  text-align: left;
+}
+
+.create-select .select-field__icon {
+  position: static;
+  margin-right: 10px;
+  flex: none;
+}
+
+.create-select .select-field__label {
+  flex: 1;
+  text-align: left;
+}
+
+.create-select .select-field__chevron {
+  position: absolute;
+  right: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.create-select.is-open .select-field__chevron {
+  transform: translateY(-50%) rotate(180deg);
+}
