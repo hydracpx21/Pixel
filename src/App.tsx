@@ -1,37 +1,13 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { HeroBanner } from "./components/HeroBanner";
-import { QuickActions } from "./components/QuickActions";
-import { RecentProjects } from "./components/RecentProjects";
-import { Sidebar, type ViewId } from "./components/Sidebar";
-import { TitleBar } from "./components/TitleBar";
-import { ConfirmModal, OpenProjectModal } from "./components/Modals";
-import { CreateProjectView } from "./components/CreateProjectView";
-const StudioView = lazy(() =>
-  import("./components/studio/StudioView").then((module) => ({ default: module.StudioView })),
-);
-import { AboutView, LibraryView, ProjectsView, SettingsView } from "./components/Views";
-import {
-  SAMPLE_PROJECT_IDS,
-  TEMPLATES,
-  type Project,
-  type ProjectKind,
-} from "./data/projects";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { ProjectManager } from "./next/ProjectManager";
+import { buildTemplateProject, type TemplateId } from "./next/templates";
+import { SAMPLE_PROJECT_IDS, type Project, type ProjectKind } from "./data/projects";
+import { deleteProjectData, loadProjectData, readProjectFile, saveProjectData } from "./engine/pro/persist";
+import { IconArrowRight, IconBolt } from "./components/icons";
+
+const Studio = lazy(() => import("./next/Studio").then((module) => ({ default: module.Studio })));
 
 const PROJECTS_KEY = "pixel_projects_v1";
-const SETTINGS_KEY = "pixel_settings_v1";
-
-type ModalState =
-  | { kind: "new"; template?: string }
-  | { kind: "open" }
-  | { kind: "delete"; project: Project }
-  | null;
-
-const DEFAULT_SETTINGS: Record<string, boolean> = {
-  reduceMotion: false,
-  autoSave: true,
-  celShading: true,
-  showGrid: true,
-};
 
 function loadProjects(): Project[] {
   try {
@@ -50,20 +26,6 @@ function loadProjects(): Project[] {
   }
 }
 
-function loadSettings(): Record<string, boolean> {
-  try {
-    const raw = localStorage.getItem(SETTINGS_KEY);
-    if (!raw) return DEFAULT_SETTINGS;
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
-  } catch {
-    return DEFAULT_SETTINGS;
-  }
-}
-
-function slugFolder(name: string) {
-  return name.replace(/[^\p{L}\p{N}]+/gu, "");
-}
-
 function nowLabel() {
   return new Intl.DateTimeFormat("pt-BR", {
     day: "2-digit",
@@ -71,24 +33,19 @@ function nowLabel() {
     year: "numeric",
     hour: "2-digit",
     minute: "2-digit",
-  })
-    .format(new Date());
+  }).format(new Date());
+}
+
+function slug(name: string) {
+  return name.replace(/[^\p{L}\p{N}]+/gu, "") || "Projeto";
 }
 
 export default function App() {
   const [projects, setProjects] = useState<Project[]>(loadProjects);
-  const [settings, setSettings] = useState<Record<string, boolean>>(loadSettings);
-  const [history, setHistory] = useState<ViewId[]>(["inicio"]);
-  const [historyIndex, setHistoryIndex] = useState(0);
-  const [query, setQuery] = useState("");
-  const [modal, setModal] = useState<ModalState>(null);
-  const [toast, setToast] = useState<{ id: number; message: string } | null>(null);
   const [studioProject, setStudioProject] = useState<Project | null>(null);
   const [exited, setExited] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const contentRef = useRef<HTMLElement>(null);
-
-  const view = history[historyIndex];
+  const [notice, setNotice] = useState<string | null>(null);
+  const noticeTimer = useRef<number | undefined>(undefined);
 
   useEffect(() => {
     try {
@@ -107,73 +64,43 @@ export default function App() {
     }
   }, [projects]);
 
-  useEffect(() => {
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
-  }, [settings]);
+  useEffect(() => () => window.clearTimeout(noticeTimer.current), []);
 
-  useEffect(() => {
-    contentRef.current?.scrollTo({ top: 0 });
-  }, [view]);
-
-  useEffect(() => {
-    if (!toast) return;
-    const timer = window.setTimeout(() => setToast(null), 2800);
-    return () => window.clearTimeout(timer);
-  }, [toast]);
-
-  const notify = (message: string) => setToast({ id: Date.now(), message });
-
-  const navigate = (next: ViewId) => {
-    if (next === view) return;
-    setHistory((current) => [...current.slice(0, historyIndex + 1), next]);
-    setHistoryIndex((index) => index + 1);
-    setQuery("");
+  const notify = (message: string) => {
+    setNotice(message);
+    window.clearTimeout(noticeTimer.current);
+    noticeTimer.current = window.setTimeout(() => setNotice(null), 2800);
   };
 
-  const filteredProjects = useMemo(() => {
-    const term = query.trim().toLocaleLowerCase("pt-BR");
-    if (!term) return projects;
-    return projects.filter(
-      (project) =>
-        project.name.toLocaleLowerCase("pt-BR").includes(term) ||
-        project.folder.toLocaleLowerCase("pt-BR").includes(term),
-    );
-  }, [projects, query]);
-
-  const createProject = ({
-    name,
-    kind,
-    template,
-    location,
-  }: {
-    name: string;
-    kind: ProjectKind;
-    template: string;
-    location: string;
-  }) => {
-    const option = TEMPLATES.find((item) => item.id === template);
+  const createProject = async ({ name, kind, template }: { name: string; kind: ProjectKind; template: TemplateId }) => {
+    const id = crypto.randomUUID();
+    const data = buildTemplateProject(template, name);
+    data.name = name;
+    await saveProjectData(data, id);
     const project: Project = {
-      id: crypto.randomUUID(),
+      id,
       name,
-      folder: `${location}\\${slugFolder(name) || "Projeto"}`,
+      folder: `Projetos/${slug(name)}`,
       updatedLabel: nowLabel(),
       kind,
-      cover: option?.cover ?? "cityDay",
+      cover: template === "empty2d" || template === "hud" ? "torii" : "cityDay",
       template,
     };
     setProjects((current) => [project, ...current]);
-    setModal(null);
     setStudioProject(project);
-    notify(`Projeto “${name}” criado — abrindo...`);
+    notify(`Projeto “${name}” criado`);
   };
 
-  const duplicateProject = (project: Project) => {
+  const duplicateProject = async (project: Project) => {
+    const id = crypto.randomUUID();
+    const data = await loadProjectData(project.id);
+    if (data) await saveProjectData({ ...data, name: `${project.name} (cópia)` }, id);
     const copy: Project = {
       ...project,
-      id: crypto.randomUUID(),
+      id,
       name: `${project.name} (cópia)`,
       folder: `${project.folder}_copia`,
-      updatedLabel: "Agora",
+      updatedLabel: nowLabel(),
     };
     setProjects((current) => [copy, ...current]);
     notify(`“${project.name}” duplicado`);
@@ -181,8 +108,25 @@ export default function App() {
 
   const deleteProject = (project: Project) => {
     setProjects((current) => current.filter((item) => item.id !== project.id));
-    setModal(null);
+    void deleteProjectData(project.id);
     notify(`Projeto “${project.name}” excluído`);
+  };
+
+  const importProject = async (file: File) => {
+    const data = await readProjectFile(file);
+    const id = crypto.randomUUID();
+    await saveProjectData(data, id);
+    const project: Project = {
+      id,
+      name: data.name || "Projeto importado",
+      folder: `Projetos/${slug(data.name || "Projeto")}`,
+      updatedLabel: nowLabel(),
+      kind: data.scenes.some((scene) => scene.workspace === "3d") ? "3D" : "2D",
+      cover: "cityNight",
+      template: "empty3d",
+    };
+    setProjects((current) => [project, ...current]);
+    notify(`Projeto “${project.name}” importado`);
   };
 
   const updateProjectThumbnail = (projectId: string, thumbnail: string) => {
@@ -193,257 +137,55 @@ export default function App() {
     );
   };
 
-  const openProject = (project: Project) => {
-    setModal(null);
-    setStudioProject(project);
-    notify(`Abrindo ${project.name}...`);
-  };
-
-  const openProjectFolder = async () => {
-    type FolderHandle = {
-      name: string;
-      getFileHandle: (name: string) => Promise<{ getFile: () => Promise<File> }>;
-    };
-    const picker = (window as unknown as { showDirectoryPicker?: (options?: { mode?: "read" | "readwrite" }) => Promise<FolderHandle> }).showDirectoryPicker;
-    if (!picker) {
-      notify("Abrir pasta local está disponível no Chrome do PC.");
-      return;
-    }
-    try {
-      const handle = await picker({ mode: "read" });
-      let manifest: Partial<Project> | null = null;
-      for (const name of ["project.realengine.json", "project.json"]) {
-        try {
-          const file = await handle.getFileHandle(name);
-          manifest = JSON.parse(await (await file.getFile()).text()) as Partial<Project>;
-          break;
-        } catch {
-          /* try the next manifest name */
-        }
-      }
-      if (!manifest || typeof manifest.name !== "string") throw new Error("manifest ausente");
-      const project: Project = {
-        id: crypto.randomUUID(),
-        name: manifest.name,
-        folder: handle.name,
-        updatedLabel: "Agora",
-        kind: manifest.kind === "2D" ? "2D" : "3D",
-        cover: manifest.cover ?? "cityNight",
-        thumbnail: typeof manifest.thumbnail === "string" && manifest.thumbnail.startsWith("data:image/") ? manifest.thumbnail : undefined,
-        template: manifest.template ?? "empty",
-      };
-      setProjects((current) => [project, ...current]);
-      setModal(null);
-      setStudioProject(project);
-      notify(`Pasta “${handle.name}” aberta`);
-    } catch {
-      notify("A pasta selecionada não contém um projeto Real Engine.");
-    }
-  };
-
-  const showFolder = (project: Project) => {
-    notify(`Pasta: ${project.folder}`);
-  };
-
-  const importFile = async (file: File) => {
-    try {
-      const data: unknown = JSON.parse(await file.text());
-      const record = data as Partial<Project>;
-      if (typeof record.name !== "string") throw new Error("invalid");
-      const project: Project = {
-        id: crypto.randomUUID(),
-        name: record.name,
-        folder: typeof record.folder === "string" ? record.folder : `D:\\Projetos\\${slugFolder(record.name)}`,
-        updatedLabel: "Agora",
-        kind: record.kind === "2D" ? "2D" : "3D",
-        cover: record.cover ?? "cityNight",
-        thumbnail: typeof record.thumbnail === "string" && record.thumbnail.startsWith("data:image/") ? record.thumbnail : undefined,
-        template: record.template ?? "sandbox",
-      };
-      setProjects((current) => [project, ...current]);
-      notify(`Projeto “${project.name}” importado`);
-    } catch {
-      notify("Não foi possível importar esse arquivo");
-    }
-  };
-
-  const toggleSetting = (key: string) => {
-    setSettings((current) => ({ ...current, [key]: !current[key] }));
-  };
-
-  const resetDemo = () => {
-    setProjects([]);
-    setSettings(DEFAULT_SETTINGS);
-    notify("Dados locais limpos");
-  };
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (studioProject || modal) return;
-      if (!(event.ctrlKey || event.metaKey)) return;
-      const key = event.key.toLocaleLowerCase();
-      if (key === "n") {
-        event.preventDefault();
-        setModal({ kind: "new" });
-      } else if (key === "o") {
-        event.preventDefault();
-        setModal({ kind: "open" });
-      } else if (key === ",") {
-        event.preventDefault();
-        navigate("config");
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [view, historyIndex, studioProject, modal]);
-
-  const heroProject = projects.find((project) => project.thumbnail);
-
-  const renderView = () => {
-    switch (view) {
-      case "inicio":
-        return (
-          <div className="home">
-            <HeroBanner cover={heroProject?.thumbnail} projectName={heroProject?.name} />
-            <QuickActions
-              onNew={() => setModal({ kind: "new" })}
-              onOpen={() => setModal({ kind: "open" })}
-              onImport={() => fileInputRef.current?.click()}
-              onLibrary={() => navigate("biblioteca")}
-            />
-            <RecentProjects
-              projects={filteredProjects.slice(0, 4)}
-              query={query}
-              onClearQuery={() => setQuery("")}
-              onOpen={openProject}
-              onDuplicate={duplicateProject}
-              onDelete={(project) => setModal({ kind: "delete", project })}
-              onShowFolder={showFolder}
-              onNew={() => setModal({ kind: "new" })}
-              onViewAll={() => navigate("projetos")}
-            />
-          </div>
-        );
-      case "projetos":
-        return (
-          <ProjectsView
-            projects={filteredProjects}
-            query={query}
-            onClearQuery={() => setQuery("")}
-            onOpen={openProject}
-            onDuplicate={duplicateProject}
-            onDelete={(project) => setModal({ kind: "delete", project })}
-            onShowFolder={showFolder}
-            onNew={() => setModal({ kind: "new" })}
-          />
-        );
-      case "biblioteca":
-        return <LibraryView onImport={() => notify("Importação de assets chega na próxima atualização")} />;
-      case "config":
-        return <SettingsView settings={settings} onToggle={toggleSetting} onClearData={resetDemo} />;
-      case "sobre":
-        return <AboutView />;
-    }
-  };
+  if (exited) {
+    return (
+      <div className="re-exit">
+        <div className="re-exit__mark">RE</div>
+        <h1>Sessão encerrada</h1>
+        <p>Seus projetos continuam salvos neste navegador.</p>
+        <button
+          type="button"
+          className="re-btn re-btn--primary"
+          onClick={() => {
+            setExited(false);
+            setStudioProject(null);
+          }}
+        >
+          Reabrir Real Engine <IconArrowRight size={15} />
+        </button>
+      </div>
+    );
+  }
 
   return (
-    <div className={`desktop${settings.reduceMotion ? " reduce-motion" : ""}`}>
-      <div className="desktop__backdrop is-max" aria-hidden="true" />
-
-      {studioProject && !exited ? (
-        <div>
-          <Suspense fallback={null}>
-            <StudioView
-              project={studioProject}
-              onExit={() => setStudioProject(null)}
-              onNewProject={() => { setStudioProject(null); setModal({ kind: "new" }); }}
-              onThumbnail={(thumbnail) => updateProjectThumbnail(studioProject.id, thumbnail)}
-            />
-          </Suspense>
-        </div>
-      ) : null}
-
-      {exited ? (
-        <div className="exit-screen">
-          <h1>Até logo!</h1>
-          <p>Sua sessão foi encerrada. Seus projetos continuam salvos.</p>
-          <button
-            type="button"
-            className="btn btn--light"
-            onClick={() => {
-              setExited(false);
-              setHistory(["inicio"]);
-              setHistoryIndex(0);
-            }}
-          >
-            Reabrir Real Engine
-          </button>
-        </div>
-      ) : (
-        <div className="window window--max">
-          <TitleBar
-            query={query}
-            onQueryChange={setQuery}
-            onSettings={() => navigate("config")}
-            onClose={() => setExited(true)}
+    <>
+      {studioProject ? (
+        <Suspense fallback={<div className="re-boot"><span className="re-boot__mark">RE</span><p>Abrindo estúdio…</p></div>}>
+          <Studio
+            project={studioProject}
+            onExit={() => setStudioProject(null)}
+            onNewProject={() => { setStudioProject(null); }}
+            onThumbnail={(thumbnail) => updateProjectThumbnail(studioProject.id, thumbnail)}
           />
-
-          <div className="workspace">
-            <Sidebar active={view} onSelect={navigate} onExit={() => setExited(true)} />
-            <main className="content" ref={contentRef}>
-              {renderView()}
-            </main>
-          </div>
-        </div>
+        </Suspense>
+      ) : (
+        <ProjectManager
+          projects={projects}
+          onCreate={createProject}
+          onOpen={(project) => setStudioProject(project)}
+          onDuplicate={(project) => void duplicateProject(project)}
+          onDelete={deleteProject}
+          onImport={importProject}
+          onExit={() => setExited(true)}
+        />
       )}
 
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept="application/json,.json"
-        className="visually-hidden"
-        onChange={(event) => {
-          const file = event.target.files?.[0];
-          if (file) void importFile(file);
-          event.target.value = "";
-        }}
-      />
-
-      {modal?.kind === "new" && !exited ? (
-        <div>
-          <CreateProjectView
-            onCancel={() => setModal(null)}
-            onCreate={createProject}
-          />
+      {notice ? (
+        <div className="re-toast re-toast--app" role="status">
+          <IconBolt size={14} />
+          {notice}
         </div>
       ) : null}
-
-      {modal?.kind === "open" ? (
-        <OpenProjectModal
-          projects={projects}
-          onClose={() => setModal(null)}
-          onOpen={openProject}
-          onNew={() => setModal({ kind: "new" })}
-          onOpenFolder={() => void openProjectFolder()}
-        />
-      ) : null}
-
-      {modal?.kind === "delete" ? (
-        <ConfirmModal
-          title="Excluir projeto"
-          message={`Tem certeza que deseja excluir “${modal.project.name}”? Essa ação não pode ser desfeita.`}
-          confirmLabel="Excluir"
-          onConfirm={() => deleteProject(modal.project)}
-          onClose={() => setModal(null)}
-        />
-      ) : null}
-
-      {toast ? (
-        <div key={toast.id} className="toast" role="status">
-          <span className="toast__dot" />
-          {toast.message}
-        </div>
-      ) : null}
-    </div>
+    </>
   );
 }

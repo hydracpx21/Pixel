@@ -6,6 +6,9 @@ import { PIXEL_PLATFORM } from "./platform";
 import "./styles.css";
 import "./studio.css";
 import "./editor-pro.css";
+import "./next/theme.css";
+import "./next/studio.css";
+import "./next/panels.css";
 
 const root = document.getElementById("root")!;
 root.dataset.platform = PIXEL_PLATFORM;

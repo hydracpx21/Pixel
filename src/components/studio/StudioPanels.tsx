@@ -22,6 +22,7 @@ import {
   IconClose,
   IconCube,
   IconCursor,
+  IconDownload,
   IconEdit,
   IconEye,
   IconEyeOff,
@@ -272,10 +273,12 @@ export function HierarchyPanel({
     <section className="studio-panel hierarchy">
       <header className="studio-panel__header hierarchy__header">
         <div className="panel-tabs">
-          <button type="button" className="panel-tab is-active">Cena</button>
-          <button type="button" className="panel-tab" onClick={onImport}>Importar</button>
+          <span className="panel-tab is-active">Cena</span>
         </div>
-        <button type="button" className="panel-collapse" onClick={onClose} aria-label="Recolher painel Cena" title="Recolher painel"><IconChevronRight size={15} /></button>
+        <div className="hierarchy__header-actions">
+          <button type="button" className="panel-collapse" onClick={onImport} aria-label="Importar modelo 3D" title="Importar modelo 3D"><IconDownload size={14} /></button>
+          <button type="button" className="panel-collapse" onClick={onClose} aria-label="Recolher painel Cena" title="Recolher painel"><IconChevronRight size={15} /></button>
+        </div>
       </header>
       <div className="hierarchy__toolbar">
         <span>Nós {workspace === "2d" ? "2D" : "3D"} ({countNodes(tree)})</span>

@@ -1,0 +1,864 @@
+/* ==========================================================================
+   Real Engine 2 — Studio shell
+   ========================================================================== */
+
+.re-studio {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--re-bg);
+  color: var(--re-text);
+  font-size: 12.5px;
+  color-scheme: dark;
+}
+
+.re-studio__bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  height: 46px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--re-border);
+  background: var(--re-panel);
+}
+
+.re-studio__brand {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  margin-right: 4px;
+  border-radius: 8px;
+  background: linear-gradient(145deg, #ff8a55, #e85f2a);
+  color: #190a03;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  cursor: default;
+}
+
+.re-menubar {
+  display: flex;
+  align-items: center;
+  height: 100%;
+}
+
+.re-menu-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 100%;
+}
+
+.re-menubar__btn {
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 6px;
+  color: var(--re-dim);
+  font-size: 12px;
+  transition: background 0.13s ease, color 0.13s ease;
+}
+
+.re-menubar__btn:hover,
+.re-menubar__btn.is-open {
+  background: var(--re-elev);
+  color: var(--re-text);
+}
+
+.re-dropdown {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 0;
+  z-index: 120;
+  min-width: 238px;
+  max-height: 74vh;
+  padding: 5px;
+  overflow-y: auto;
+  border: 1px solid var(--re-border);
+  border-radius: 9px;
+  background: var(--re-panel-2);
+  box-shadow: var(--re-shadow);
+}
+
+.re-dropdown--left {
+  top: auto;
+  bottom: calc(100% + 6px);
+  left: 0;
+}
+
+.re-dropdown__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  height: 29px;
+  padding: 0 9px;
+  border-radius: 5px;
+  color: var(--re-dim);
+  font-size: 12px;
+  text-align: left;
+}
+
+.re-dropdown__item:hover:not(:disabled) {
+  background: var(--re-elev);
+  color: var(--re-text);
+}
+
+.re-dropdown__item:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.re-dropdown__item.is-danger {
+  color: #ff8d96;
+}
+
+.re-dropdown__item.is-danger:hover {
+  background: rgba(255, 95, 109, 0.12);
+}
+
+.re-dropdown__item small {
+  color: var(--re-faint);
+  font-size: 10px;
+}
+
+.re-dropdown__item kbd {
+  padding: 1px 5px;
+  border: 1px solid var(--re-border);
+  border-radius: 4px;
+  color: var(--re-faint);
+  font-family: var(--re-mono);
+  font-size: 9.5px;
+}
+
+.re-dropdown__sep {
+  height: 1px;
+  margin: 5px 7px;
+  background: var(--re-border-soft);
+}
+
+.re-studio__project {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  max-width: 300px;
+  height: 26px;
+  margin-left: 10px;
+  padding-left: 12px;
+  border-left: 1px solid var(--re-border-soft);
+  color: var(--re-dim);
+  font-size: 11.5px;
+}
+
+.re-studio__project svg {
+  flex: none;
+  color: var(--re-accent-2);
+}
+
+.re-studio__project span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.re-studio__project i {
+  width: 3px;
+  height: 3px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--re-faint);
+}
+
+.re-studio__project .re-studio__scene {
+  color: var(--re-faint);
+}
+
+.re-workspaces {
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
+  padding: 2px;
+  border: 1px solid var(--re-border-soft);
+  border-radius: 8px;
+  background: var(--re-bg-2);
+}
+
+.re-workspaces button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 25px;
+  padding: 0 10px;
+  border-radius: 6px;
+  color: var(--re-faint);
+  font-size: 11.5px;
+  font-weight: 550;
+}
+
+.re-workspaces button:hover {
+  color: var(--re-text);
+}
+
+.re-workspaces button.is-active {
+  background: var(--re-elev);
+  color: var(--re-accent-2);
+  box-shadow: inset 0 0 0 1px var(--re-border);
+}
+
+.re-transport {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  margin-left: 8px;
+  padding: 2px;
+  border: 1px solid var(--re-border-soft);
+  border-radius: 8px;
+  background: var(--re-bg-2);
+}
+
+.re-transport__btn {
+  display: grid;
+  place-items: center;
+  width: 27px;
+  height: 24px;
+  border-radius: 6px;
+  color: var(--re-dim);
+}
+
+.re-transport__btn:hover:not(:disabled) {
+  background: var(--re-elev);
+  color: var(--re-text);
+}
+
+.re-transport__btn:disabled {
+  opacity: 0.35;
+}
+
+.re-transport__btn--play {
+  color: var(--re-ok);
+}
+
+.re-transport__btn--play.is-active {
+  background: rgba(72, 213, 151, 0.15);
+  color: #8df0bf;
+}
+
+.re-studio__tools {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  margin-left: 6px;
+}
+
+.re-studio__main {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.re-studio__main.is-hidden {
+  display: none;
+}
+
+.re-dock {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--re-panel);
+}
+
+.re-dock--left {
+  position: relative;
+  border-right: 1px solid var(--re-border);
+}
+
+.re-dock--right {
+  position: relative;
+  border-left: 1px solid var(--re-border);
+}
+
+.re-dock__pane {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.re-dock__pane--assets {
+  flex: 1 1 0;
+}
+
+.re-dock__loading {
+  padding: 16px;
+  color: var(--re-faint);
+  font-size: 11.5px;
+}
+
+.re-splitter {
+  flex: none;
+  background: var(--re-border-soft);
+  transition: background 0.14s ease;
+}
+
+.re-splitter--h {
+  height: 5px;
+  cursor: row-resize;
+  border-top: 1px solid var(--re-bg);
+  border-bottom: 1px solid var(--re-bg);
+}
+
+.re-splitter--h:hover {
+  background: var(--re-accent);
+}
+
+.re-splitter--v {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -3px;
+  z-index: 5;
+  width: 5px;
+  cursor: col-resize;
+  background: transparent;
+}
+
+.re-splitter--v:hover {
+  background: var(--re-accent);
+}
+
+.re-splitter--v.is-right-edge {
+  right: -3px;
+  left: auto;
+}
+
+.re-center {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--re-bg);
+}
+
+.re-scenetabs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex: none;
+  height: 34px;
+  padding: 0 6px 0 8px;
+  border-bottom: 1px solid var(--re-border);
+  background: var(--re-panel);
+}
+
+.re-scenetabs__list {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.re-scenetabs__list::-webkit-scrollbar {
+  display: none;
+}
+
+.re-scenetab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 6px;
+  color: var(--re-faint);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.re-scenetab:hover {
+  background: var(--re-elev);
+  color: var(--re-text);
+}
+
+.re-scenetab.is-active {
+  background: var(--re-elev);
+  color: var(--re-text);
+  box-shadow: inset 0 -1px 0 var(--re-accent);
+}
+
+.re-scenetab--add {
+  justify-content: center;
+  width: 26px;
+  padding: 0;
+}
+
+.re-scenetabs__right {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+
+.re-camera-select {
+  width: 168px;
+}
+
+.re-viewport {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.re-viewport.is-drop {
+  outline: 2px dashed var(--re-accent);
+  outline-offset: -4px;
+}
+
+.re-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  width: 42px;
+  padding: 6px 0;
+  border-right: 1px solid var(--re-border);
+  background: var(--re-panel);
+  z-index: 3;
+}
+
+.re-rail button {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 6px;
+  color: var(--re-dim);
+  transition: background 0.13s ease, color 0.13s ease;
+}
+
+.re-rail button:hover {
+  background: var(--re-elev);
+  color: var(--re-text);
+}
+
+.re-rail button.is-active {
+  background: rgba(255, 122, 69, 0.14);
+  color: var(--re-accent-2);
+  box-shadow: inset 0 0 0 1px rgba(255, 122, 69, 0.24);
+}
+
+.re-rail__sep {
+  width: 20px;
+  height: 1px;
+  margin: 4px 0;
+  background: var(--re-border);
+}
+
+.re-viewport__stage {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background:
+    radial-gradient(800px 420px at 50% 12%, rgba(255, 122, 69, 0.035), transparent 70%),
+    #07090c;
+}
+
+.re-viewport__canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+.re-viewport__hint {
+  position: absolute;
+  left: 14px;
+  bottom: 12px;
+  padding: 5px 10px;
+  border: 1px solid var(--re-border-soft);
+  border-radius: 6px;
+  background: rgba(10, 12, 15, 0.72);
+  color: var(--re-faint);
+  font-size: 10.5px;
+  pointer-events: none;
+  backdrop-filter: blur(4px);
+}
+
+.re-viewport__badge {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 11px;
+  border: 1px solid rgba(72, 213, 151, 0.3);
+  border-radius: 999px;
+  background: rgba(8, 20, 15, 0.8);
+  color: #8df0bf;
+  font-size: 10.5px;
+  font-weight: 600;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.re-viewport__badge i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--re-ok);
+  animation: re-blink 1.2s ease-in-out infinite;
+}
+
+@keyframes re-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+.re-viewport__stats {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  display: flex;
+  gap: 12px;
+  padding: 6px 10px;
+  border: 1px solid var(--re-border-soft);
+  border-radius: 6px;
+  background: rgba(10, 12, 15, 0.72);
+  color: var(--re-faint);
+  font-size: 10px;
+  font-family: var(--re-mono);
+  pointer-events: none;
+  backdrop-filter: blur(4px);
+}
+
+.re-viewport__stats b {
+  color: var(--re-text);
+  font-weight: 600;
+}
+
+.re-axis {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 70px;
+  height: 70px;
+  opacity: 0.85;
+  pointer-events: none;
+}
+
+.re-viewport__add {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+}
+
+.re-viewport__add .re-btn {
+  height: 29px;
+  padding: 0 11px;
+  font-size: 11.5px;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+}
+
+.re-script-workspace {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--re-panel);
+}
+
+.re-statusbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex: none;
+  height: 24px;
+  padding: 0 12px;
+  border-top: 1px solid var(--re-border);
+  background: var(--re-panel);
+  color: var(--re-faint);
+  font-size: 10.5px;
+}
+
+.re-statusbar__left,
+.re-statusbar__right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.re-statusbar__left span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.re-statusbar__dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--re-faint);
+}
+
+.re-statusbar__dot.is-ready {
+  background: var(--re-ok);
+}
+
+.re-statusbar__dot.is-playing {
+  background: var(--re-teal);
+  box-shadow: 0 0 0 3px rgba(56, 217, 192, 0.16);
+}
+
+.re-statusbar__dot.is-paused {
+  background: var(--re-warn);
+}
+
+.re-statusbar__sep {
+  width: 1px;
+  height: 10px;
+  background: var(--re-border);
+}
+
+.re-statusbar__version {
+  color: var(--re-accent-2);
+  font-weight: 600;
+}
+
+.re-menu-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 110;
+}
+
+.re-scrim {
+  position: fixed;
+  inset: 46px 0 0;
+  z-index: 90;
+  background: rgba(4, 6, 8, 0.6);
+  backdrop-filter: blur(2px);
+}
+
+.re-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(560px, 100%);
+  max-height: min(760px, 92vh);
+  border: 1px solid var(--re-border);
+  border-radius: 14px;
+  background: var(--re-panel);
+  box-shadow: var(--re-shadow);
+  overflow: hidden;
+}
+
+.re-dialog--wide {
+  width: min(920px, 100%);
+}
+
+.re-dialog__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex: none;
+  padding: 18px 20px 14px;
+  border-bottom: 1px solid var(--re-border-soft);
+}
+
+.re-dialog__head h2 {
+  margin: 4px 0 0;
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+
+.re-dialog__body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.re-shortcuts {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 18px 18px;
+}
+
+.re-shortcut {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 2px;
+  border-bottom: 1px solid var(--re-border-soft);
+  color: var(--re-dim);
+  font-size: 12px;
+}
+
+.re-shortcut kbd {
+  padding: 2px 7px;
+  border: 1px solid var(--re-border);
+  border-radius: 5px;
+  background: var(--re-bg-2);
+  color: var(--re-text);
+  font-family: var(--re-mono);
+  font-size: 10.5px;
+}
+
+.re-about-dialog {
+  padding: 20px;
+}
+
+.re-about-dialog p {
+  margin: 0 0 16px;
+  color: var(--re-dim);
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+
+.re-about-dialog__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.re-about-dialog__meta span {
+  padding: 3px 9px;
+  border: 1px solid var(--re-border-soft);
+  border-radius: 999px;
+  color: var(--re-faint);
+  font-size: 10.5px;
+  font-family: var(--re-mono);
+}
+
+.re-studio__watermark {
+  position: fixed;
+  right: 10px;
+  bottom: 28px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: rgba(154, 164, 178, 0.35);
+  font-size: 9.5px;
+  pointer-events: none;
+}
+
+@media (max-width: 860px) {
+  .re-studio__bar {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .re-studio__bar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .re-menubar {
+    flex: none;
+  }
+
+  .re-studio__project {
+    display: none;
+  }
+
+  .re-workspaces {
+    margin-left: 8px;
+  }
+}
+
+.re-dropdown--down {
+  top: calc(100% + 6px);
+  bottom: auto;
+  left: 0;
+}
+
+.re-viewport__add .re-dropdown {
+  width: 196px;
+  max-height: 320px;
+  scrollbar-width: thin;
+  scrollbar-color: #2a333e transparent;
+}
+
+.re-dropdown__label {
+  padding: 7px 11px 4px;
+  color: var(--re-text-3);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.re-studio.is-compact .re-studio__project {
+  display: none;
+}
+
+.re-studio.is-compact .re-studio__bar {
+  gap: 2px;
+  padding: 0 6px;
+}
+
+.re-studio.is-compact .re-menubar__btn {
+  padding: 0 6px;
+  font-size: 11.5px;
+}
+
+.re-studio.is-compact .re-workspaces button {
+  padding: 0 7px;
+}
+
+.re-studio.is-compact .re-dock--left,
+.re-studio.is-compact .re-dock--right {
+  position: fixed;
+  top: 46px;
+  bottom: 24px;
+  z-index: 95;
+  width: min(320px, 88vw);
+  border: 1px solid var(--re-border);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55);
+}
+
+.re-studio.is-compact .re-dock--left {
+  left: 0;
+  border-left: 0;
+}
+
+.re-studio.is-compact .re-dock--right {
+  right: 0;
+  border-right: 0;
+}
+
+.re-studio.is-compact .re-dock--left .re-splitter--v.is-right-edge {
+  display: none;
+}
+
+.re-studio.is-compact .studio-dock {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 24px;
+  z-index: 97;
+  height: min(46vh, 360px) !important;
+  border-top: 1px solid var(--re-border);
+  box-shadow: 0 -20px 60px rgba(0, 0, 0, 0.45);
+}

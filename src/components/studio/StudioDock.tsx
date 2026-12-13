@@ -7,6 +7,7 @@ import { AnimationStudio } from "./AnimationStudio";
 import { SceneManagerPanel } from "./SceneManagerPanel";
 import { PluginsPanel } from "./PluginsPanel";
 import { UI_RESOURCES } from "../../engine/pro/uiResources";
+import { TerrainPanel } from "../../next/TerrainPanel";
 import {
   IconChevronDown,
   IconChevronRight,
@@ -24,19 +25,20 @@ import {
   IconTrash,
 } from "../icons";
 
-export type DockTab = "arquivos" | "cenas" | "plugins" | "materiais" | "console" | "depurador" | "animacao" | "shader" | "scripts" | "fisica" | "2d";
+export type DockTab = "arquivos" | "cenas" | "plugins" | "materiais" | "console" | "depurador" | "animacao" | "shader" | "scripts" | "fisica" | "2d" | "terreno";
 
 const TABS: Array<{ id: DockTab; label: string }> = [
   { id: "arquivos", label: "Explorador" },
   { id: "cenas", label: "Cenas" },
   { id: "plugins", label: "Plugins" },
-  { id: "animacao", label: "Animation Studio" },
+  { id: "animacao", label: "Animação" },
   { id: "2d", label: "Recursos 2D" },
   { id: "materiais", label: "Materiais" },
   { id: "console", label: "Saída" },
   { id: "depurador", label: "Depurador" },
   { id: "shader", label: "Shaders" },
   { id: "fisica", label: "Física" },
+  { id: "terreno", label: "Terreno" },
 ];
 
 const DEFAULT_LAYOUT: Array<{ id: DockTab; width: number; minimized: boolean }> = [
@@ -87,17 +89,22 @@ interface StudioDockProps {
   height?: number;
   hidden?: boolean;
   onResizeStart?: (event: { clientY: number; preventDefault: () => void }) => void;
+  tabs?: DockTab[];
 }
 
 export function StudioDock({
-  open, status, tone, tab, onTab, onClose, engine, logs, animations, selection, stats, playing, paused, physics, sceneSettings, onRefresh, onNotify, onModelFiles, height, hidden = false, onResizeStart,
+  open, status, tone, tab, onTab, onClose, engine, logs, animations, selection, stats, playing, paused, physics, sceneSettings, onRefresh, onNotify, onModelFiles, height, hidden = false, onResizeStart, tabs,
 }: StudioDockProps) {
+  const available = tabs && tabs.length > 0 ? TABS.filter((item) => tabs.includes(item.id)) : TABS;
   const [layout, setLayout] = useState<Array<{ id: DockTab; width: number; minimized: boolean }>>(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(LAYOUT_KEY) || "null") as Array<{ id: DockTab; width: number; minimized: boolean }> | null;
-      if (Array.isArray(saved) && saved.length) return saved.filter((panel) => TABS.some((item) => item.id === panel.id));
+      if (Array.isArray(saved) && saved.length) {
+        const valid = saved.filter((panel) => available.some((item) => item.id === panel.id));
+        if (valid.length) return valid;
+      }
     } catch { /* ignore invalid layout */ }
-    return DEFAULT_LAYOUT;
+    return available.length === TABS.length ? DEFAULT_LAYOUT : [{ id: available[0].id, width: 460, minimized: false }];
   });
   const [active, setActive] = useState<DockTab>(tab);
   const [compact, setCompact] = useState(() => window.matchMedia("(max-width: 820px)").matches);
@@ -187,9 +194,10 @@ export function StudioDock({
     if (id === "materiais") return <FileExplorer engine={engine} initialKind="materials" onRefresh={onRefresh} onNotify={onNotify} onModelFiles={(files) => onModelFiles?.(files)} onOpenAnimation={() => openPanel("animacao")} />;
     if (id === "animacao") return <AnimationStudio engine={engine} clips={animations} selection={selection} onRefresh={onRefresh} onNotify={onNotify} />;
     if (id === "2d") return <UIResourcesPanel engine={engine} onRefresh={onRefresh} onNotify={onNotify} />;
+    if (id === "terreno") return <TerrainPanel engine={engine} selection={selection} onRefresh={onRefresh} onNotify={onNotify} />;
     if (id === "console") return <ConsolePanel engine={engine} logs={logs} />;
     if (id === "depurador") return <DebuggerPanel engine={engine} stats={stats} physics={physics} sceneSettings={sceneSettings} selection={selection} />;
-    if (id === "shader") return <ShaderTab engine={engine} selection={selection} onRefresh={onRefresh} />;
+    if (id === "shader") return <ShaderTab engine={engine} selection={selection} onRefresh={onRefresh} onNotify={onNotify} />;
     if (id === "scripts") return <ScriptsPanel engine={engine} selection={selection} onRefresh={onRefresh} onNotify={onNotify} />;
     return <PhysicsTab engine={engine} physics={physics} settings={sceneSettings} playing={playing} paused={paused} onRefresh={onRefresh} />;
   };
@@ -201,7 +209,7 @@ export function StudioDock({
       {open && onResizeStart ? <div className="studio-dock__resizer" onPointerDown={onResizeStart} /> : null}
       <header className="studio-dock__tabs">
         <div className="studio-dock__tablist" role="tablist" aria-label="Painéis inferiores">
-          {TABS.map((item) => (
+          {available.map((item) => (
             <button key={item.id} type="button" role="tab" aria-selected={active === item.id && open} className={`dock-tab${active === item.id && open ? " is-active" : ""}`} onClick={() => { openPanel(item.id); if (open && active === item.id) onTab(item.id); }}>
               {item.label}
             </button>
@@ -214,7 +222,7 @@ export function StudioDock({
         </div>
         {panelMenu ? (
           <div className="dock-panel-menu">
-            {TABS.map((item) => {
+            {available.map((item) => {
               const isOpen = layout.some((panel) => panel.id === item.id);
               return (
                 <button key={item.id} type="button" className="dock-panel-menu__item" onClick={() => { if (isOpen) closePanel(item.id); else openPanel(item.id); }}>
@@ -496,17 +504,33 @@ export function ScriptsPanel({ engine, selection, onRefresh, onNotify, full = fa
             </footer>
             {active.compileError ? <pre className="shader-error">{active.compileError}</pre> : null}
           </>
-        ) : <p className="panel-empty">Crie um script para começar a programar em JavaScript.</p>}
+        ) : (
+          <div className="scripts-editor__empty">
+            <IconCode size={30} />
+            <strong>Nenhum script aberto</strong>
+            <p>Crie um script JavaScript para adicionar lógica, eventos e comportamento aos nós da cena.</p>
+            <button type="button" className="animation-action" onClick={create}><IconPlus size={12} /> Criar script</button>
+          </div>
+        )}
       </section>
     </div>
   );
 }
 
-function ShaderTab({ engine, selection, onRefresh }: { engine: GameEngine | null; selection: StudioSelection | null; onRefresh: () => void }) {
+function ShaderTab({ engine, selection, onRefresh, onNotify }: { engine: GameEngine | null; selection: StudioSelection | null; onRefresh: () => void; onNotify: (message: string) => void }) {
   const shaders = engine?.getAssets().shaders ?? [];
   const selected = selection?.kind === "asset" && selection.assetKind === "shaders" ? shaders.find((item) => item.id === selection.id) : null;
   const shader = selected ?? shaders[0];
-  if (!shader) return <p className="panel-empty">Nenhum shader. Crie um em Arquivos → Shaders.</p>;
+  if (!shader) {
+    return (
+      <div className="scripts-editor__empty">
+        <IconCode size={30} />
+        <strong>Nenhum shader criado</strong>
+        <p>Shaders controlam como materiais e efeitos são desenhados pela GPU. Crie um para editar vertex e fragment.</p>
+        <button type="button" className="animation-action" onClick={() => { engine?.createShader("Shader"); onRefresh(); onNotify("Shader criado"); }}><IconPlus size={12} /> Criar shader</button>
+      </div>
+    );
+  }
   return (
     <div className="shader-editor">
       <div className="shader-editor__head">
