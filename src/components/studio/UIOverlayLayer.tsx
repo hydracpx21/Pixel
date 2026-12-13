@@ -249,7 +249,7 @@ export function UIOverlayLayer({
       );
     } else if (component.kind === "shape") {
       content = null;
-    } else if (component.kind === "panel" || component.kind === "container") {
+    } else if ((component.kind === "panel" || component.kind === "container") && !playing) {
       content = <span style={{ position: "absolute", left: 10, top: 8, fontSize: 11, color: "rgba(220,230,245,0.48)", pointerEvents: "none" }}>{node.name}</span>;
     }
 

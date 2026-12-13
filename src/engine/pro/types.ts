@@ -104,6 +104,16 @@ export interface TerrainComponent {
   height: number;
   roughness: number;
   seed: number;
+  /** Per-vertex heights produced by the sculpt brush, indexed row-major on the terrain grid. */
+  heights?: number[];
+}
+
+export type TerrainBrushMode = "raise" | "lower" | "smooth" | "flatten";
+
+export interface TerrainBrushConfig {
+  mode: TerrainBrushMode;
+  radius: number;
+  strength: number;
 }
 
 export interface MeshComponent {

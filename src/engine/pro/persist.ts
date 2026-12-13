@@ -56,6 +56,26 @@ export async function loadProjectData(projectId = "current"): Promise<ProjectDat
   }
 }
 
+export async function deleteProjectData(projectId: string): Promise<void> {
+  try {
+    const db = await openDatabase();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE, "readwrite");
+      tx.objectStore(STORE).delete(projectId);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {
+    // fall through to localStorage
+  }
+  try {
+    localStorage.removeItem(`${LS_PREFIX}:${projectId}`);
+  } catch {
+    // storage unavailable
+  }
+}
+
 export function downloadProject(project: ProjectData): void {
   const blob = new Blob([JSON.stringify(project, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);

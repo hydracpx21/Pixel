@@ -65,6 +65,7 @@ import {
   type ScriptAsset,
   type ShaderAsset,
   type SpriteComponent,
+  type TerrainBrushConfig,
   type TerrainComponent,
   type Stats,
   type TextureAsset,
@@ -211,6 +212,9 @@ export class GameEngine {
   private snapStep = 0.5;
   private wireframeOverlay = false;
   private weightPaint: { nodeId: string; boneName: string; mode: "add" | "subtract" | "normalize"; radius: number; strength: number } | null = null;
+  private terrainBrush: TerrainBrushConfig | null = null;
+  private terrainCursor: THREE.Mesh | null = null;
+  private terrainStrokeActive = false;
 
   private playing = false;
   private paused = false;
@@ -1926,12 +1930,25 @@ export class GameEngine {
   private bindPointerEvents(): void {
     this.canvas.addEventListener("pointerdown", (event) => {
       this.pointerDown = { x: event.clientX, y: event.clientY };
+      if (this.terrainBrush && event.button === 0 && !this.playing) {
+        this.terrainStrokeActive = false;
+        this.sculptTerrainAt(event.clientX, event.clientY);
+        return;
+      }
       if (this.weightPaint && event.button === 0 && !this.playing) this.paintWeightsAt(event.clientX, event.clientY);
     });
     this.canvas.addEventListener("pointermove", (event) => {
+      if (this.terrainBrush && !this.playing) {
+        if (event.buttons & 1) this.sculptTerrainAt(event.clientX, event.clientY);
+        else this.hoverTerrain(event.clientX, event.clientY);
+      }
       if (this.weightPaint && (event.buttons & 1) && !this.playing) this.paintWeightsAt(event.clientX, event.clientY);
     });
     this.canvas.addEventListener("pointerup", (event) => {
+      if (this.terrainBrush) {
+        this.terrainStrokeActive = false;
+        if (event.button === 0) return;
+      }
       if (this.weightPaint) return;
       if (this.playing || event.button !== 0) return;
       if (Math.hypot(event.clientX - this.pointerDown.x, event.clientY - this.pointerDown.y) > 4) return;
@@ -2121,6 +2138,7 @@ export class GameEngine {
       this.log(`Não existe cena ${workspace.toUpperCase()}`, "warn");
       return;
     }
+    if (workspace !== "3d") this.setTerrainCursorVisible(false);
     if (scene.id === this.activeSceneId) return;
     this.setActiveScene(scene.id);
     this.callbacks.onClips?.(clone(scene.clips));
@@ -3884,16 +3902,176 @@ export class GameEngine {
       }
       return value / Math.max(0.0001, total);
     };
+    const sculpted = terrain.heights;
+    const hasSculpt = Array.isArray(sculpted) && sculpted.length === position.count;
     for (let index = 0; index < position.count; index += 1) {
       const x = position.getX(index);
       const z = position.getZ(index);
-      const height = (fbm(x * 0.09, z * 0.09) - 0.5) * terrain.height;
+      const height = hasSculpt
+        ? Number(sculpted[index]) || 0
+        : (fbm(x * 0.09, z * 0.09) - 0.5) * terrain.height;
       position.setY(index, height);
     }
     position.needsUpdate = true;
     geometry.computeVertexNormals();
     geometry.computeBoundingSphere();
     return geometry;
+  }
+
+  setTerrainBrush(config: TerrainBrushConfig | null): void {
+    this.terrainBrush = config
+      ? {
+          mode: config.mode,
+          radius: clamp(config.radius, 0.5, 200),
+          strength: clamp(config.strength, 0.01, 1),
+        }
+      : null;
+    this.terrainStrokeActive = false;
+    if (!this.terrainBrush) {
+      this.setTerrainCursorVisible(false);
+    }
+    if (this.getWorkspace() === "3d") this.controls3D.enabled = !this.terrainBrush;
+  }
+
+  getTerrainBrush(): TerrainBrushConfig | null {
+    return this.terrainBrush ? { ...this.terrainBrush } : null;
+  }
+
+  clearTerrainSculpt(id: string): boolean {
+    const data = this.activeScene.nodes.find((node) => node.id === id);
+    if (!data?.terrain || !data.terrain.heights) return false;
+    this.beginEdit();
+    delete data.terrain.heights;
+    this.rebuildNodeObject(id);
+    this.queueSave();
+    return true;
+  }
+
+  private setTerrainCursorVisible(visible: boolean): void {
+    if (!this.terrainCursor) return;
+    this.terrainCursor.visible = visible;
+  }
+
+  private ensureTerrainCursor(): THREE.Mesh {
+    if (this.terrainCursor) return this.terrainCursor;
+    const geometry = new THREE.RingGeometry(0.94, 1, 64);
+    geometry.rotateX(-Math.PI / 2);
+    const material = new THREE.MeshBasicMaterial({
+      color: "#ff7a45",
+      transparent: true,
+      opacity: 0.85,
+      depthTest: false,
+      side: THREE.DoubleSide,
+    });
+    const cursor = new THREE.Mesh(geometry, material);
+    cursor.renderOrder = 9999;
+    cursor.visible = false;
+    cursor.userData.editorOnly = true;
+    this.editorGizmos.add(cursor);
+    this.terrainCursor = cursor;
+    return cursor;
+  }
+
+  private pickTerrain(clientX: number, clientY: number): { mesh: THREE.Mesh; nodeId: string; point: THREE.Vector3 } | null {
+    if (this.getWorkspace() !== "3d") return null;
+    const rect = this.canvas.getBoundingClientRect();
+    this.pointer.set(
+      ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1,
+      -((clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1,
+    );
+    this.raycaster.setFromCamera(this.pointer, this.editorCamera);
+    const meshes: THREE.Mesh[] = [];
+    this.records.forEach((record) => {
+      if (record.data.mesh?.primitive !== "terrain") return;
+      record.object.traverse((child) => {
+        if (child instanceof THREE.Mesh && !child.userData.outline) meshes.push(child);
+      });
+    });
+    if (meshes.length === 0) return null;
+    const hits = this.raycaster.intersectObjects(meshes, false);
+    const hit = hits[0];
+    if (!hit) return null;
+    let object: THREE.Object3D | null = hit.object;
+    let nodeId: string | null = null;
+    while (object && !nodeId) {
+      if (typeof object.userData.nodeId === "string") nodeId = object.userData.nodeId;
+      object = object.parent;
+    }
+    if (!nodeId) return null;
+    return { mesh: hit.object as THREE.Mesh, nodeId, point: hit.point.clone() };
+  }
+
+  private hoverTerrain(clientX: number, clientY: number): void {
+    if (!this.terrainBrush) return;
+    const hit = this.pickTerrain(clientX, clientY);
+    const cursor = this.ensureTerrainCursor();
+    if (!hit) {
+      cursor.visible = false;
+      return;
+    }
+    cursor.position.copy(hit.point).add(new THREE.Vector3(0, 0.06, 0));
+    cursor.scale.setScalar(this.terrainBrush.radius);
+    cursor.visible = true;
+  }
+
+  sculptTerrainAt(clientX: number, clientY: number): boolean {
+    if (!this.terrainBrush || this.playing) return false;
+    const hit = this.pickTerrain(clientX, clientY);
+    if (!hit) {
+      this.setTerrainCursorVisible(false);
+      return false;
+    }
+    const data = this.activeScene.nodes.find((node) => node.id === hit.nodeId);
+    if (!data?.terrain) return false;
+    const geometry = hit.mesh.geometry as THREE.BufferGeometry;
+    const position = geometry.getAttribute("position") as THREE.BufferAttribute;
+    if (!position) return false;
+    const local = hit.mesh.worldToLocal(hit.point.clone());
+    const brush = this.terrainBrush;
+    const radius = brush.radius;
+    const strength = brush.strength;
+    const grid = Math.round(Math.sqrt(position.count));
+    const heights = new Float32Array(position.count);
+    for (let index = 0; index < position.count; index += 1) heights[index] = position.getY(index);
+    const targetY = local.y;
+    const delta = strength * radius * 0.14;
+    for (let index = 0; index < position.count; index += 1) {
+      const dx = position.getX(index) - local.x;
+      const dz = position.getZ(index) - local.z;
+      const distance = Math.hypot(dx, dz);
+      if (distance > radius) continue;
+      const falloff = 1 - distance / radius;
+      const weight = falloff * falloff * (3 - 2 * falloff);
+      if (brush.mode === "raise") heights[index] += delta * weight;
+      else if (brush.mode === "lower") heights[index] -= delta * weight;
+      else if (brush.mode === "flatten") heights[index] += (targetY - heights[index]) * weight * strength * 0.45;
+      else {
+        const ix = index % grid;
+        const iz = Math.floor(index / grid);
+        let total = heights[index];
+        let count = 1;
+        if (ix > 0) { total += heights[index - 1]; count += 1; }
+        if (ix < grid - 1) { total += heights[index + 1]; count += 1; }
+        if (iz > 0) { total += heights[index - grid]; count += 1; }
+        if (iz < grid - 1) { total += heights[index + grid]; count += 1; }
+        heights[index] += (total / count - heights[index]) * weight * strength * 0.8;
+      }
+    }
+    for (let index = 0; index < position.count; index += 1) position.setY(index, heights[index]);
+    position.needsUpdate = true;
+    geometry.computeVertexNormals();
+    geometry.computeBoundingSphere();
+    data.terrain.heights = Array.from(heights, (value) => Number(value.toFixed(4)));
+    if (!this.terrainStrokeActive) {
+      this.pushHistory();
+      this.terrainStrokeActive = true;
+    }
+    this.queueSave();
+    const cursor = this.ensureTerrainCursor();
+    cursor.position.copy(hit.point).add(new THREE.Vector3(0, 0.06, 0));
+    cursor.scale.setScalar(radius);
+    cursor.visible = true;
+    return true;
   }
 
   updateBody(id: string, patch: Partial<BodyComponent>): void {
