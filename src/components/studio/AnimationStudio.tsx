@@ -1,6 +1,16 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { GameEngine } from "../../engine/pro/GameEngine";
-import type { AnimationClip, AnimTrack, BoneTransform, Keyframe, TrackProperty } from "../../engine/pro/types";
+import type {
+  AnimationClip,
+  AnimationTree,
+  AnimationTreeParameterType,
+  AnimationTreeState,
+  AnimationTreeTransition,
+  AnimTrack,
+  BoneTransform,
+  Keyframe,
+  TrackProperty,
+} from "../../engine/pro/types";
 import { SelectBox } from "./SelectBox";
 import { sampleTrack } from "../../engine/pro/AnimationPlayer";
 import type { StudioSelection } from "./viewTypes";
@@ -99,7 +109,13 @@ export function AnimationStudio({ engine, clips, selection, onRefresh, onNotify 
   const [clipId, setClipId] = useState(clips[0]?.id ?? "");
   const [time, setTime] = useState(0);
   const [playing, setPlaying] = useState(false);
-  const [view, setView] = useState<"dopesheet" | "curves" | "rig">("dopesheet");
+  const [view, setView] = useState<"dopesheet" | "curves" | "rig" | "tree">("dopesheet");
+  const [tree, setTree] = useState<AnimationTree | null>(null);
+  const [treePreview, setTreePreview] = useState(false);
+  const [selectedStateId, setSelectedStateId] = useState<string | null>(null);
+  const [selectedTransitionId, setSelectedTransitionId] = useState<string | null>(null);
+  const [treeFrom, setTreeFrom] = useState("");
+  const [treeTo, setTreeTo] = useState("");
   const [selectedTrackId, setSelectedTrackId] = useState<string | null>(null);
   const [selectedKeyId, setSelectedKeyId] = useState<string | null>(null);
   const [pixelsPerSecond, setPixelsPerSecond] = useState(160);
@@ -119,6 +135,9 @@ export function AnimationStudio({ engine, clips, selection, onRefresh, onNotify 
   const clip = clips.find((item) => item.id === clipId) ?? clips[0];
   const selectedTrack = clip?.tracks.find((track) => track.id === selectedTrackId) ?? null;
   const selectedKey = selectedTrack?.keys.find((key) => key.id === selectedKeyId) ?? null;
+  const treeState = tree?.states.find((state) => state.id === selectedStateId) ?? null;
+  const treeTransition = tree?.transitions.find((transition) => transition.id === selectedTransitionId) ?? null;
+  const treeParameter = tree?.parameters.find((parameter) => parameter.id === treeTransition?.parameterId) ?? null;
   const nodeId = selection?.kind === "node" ? selection.id : null;
   const bones = boneNodeId && engine ? engine.getModelBones(boneNodeId) : [];
   const poses = boneNodeId && engine ? engine.getPoses().filter((pose) => pose.nodeId === boneNodeId) : [];
@@ -137,6 +156,22 @@ export function AnimationStudio({ engine, clips, selection, onRefresh, onNotify 
     setSelectedTrackId(null);
     setSelectedKeyId(null);
   }, [engine, clip?.id]);
+
+  useEffect(() => {
+    setTree(engine?.getAnimationTree() ?? null);
+    setSelectedStateId(null);
+    setSelectedTransitionId(null);
+    setTreeFrom("");
+    setTreeTo("");
+  }, [engine, clip?.id]);
+
+  useEffect(() => {
+    if (view === "tree" || !treePreview) return;
+    engine?.setPreviewTree(false);
+    setTreePreview(false);
+  }, [engine, view, treePreview]);
+
+  useEffect(() => () => engine?.setPreviewTree(false), [engine]);
 
   useEffect(() => {
     if (!engine || !clip || !playing) return;
@@ -181,6 +216,82 @@ export function AnimationStudio({ engine, clips, selection, onRefresh, onNotify 
     const clamped = Math.max(0, Math.min(clip.duration, next));
     setTime(clamped);
     engine?.setPreviewTime(clamped);
+  };
+
+  const refreshTree = () => {
+    setTree(engine?.getAnimationTree() ?? null);
+    onRefresh();
+  };
+
+  const createTree = () => {
+    if (!clip) return;
+    const id = engine?.addAnimationTreeState(clip.id, clip.name) ?? null;
+    refreshTree();
+    setSelectedStateId(id);
+  };
+
+  const addTreeState = () => {
+    if (!clip) return;
+    const id = engine?.addAnimationTreeState(clip.id, clip.name) ?? null;
+    refreshTree();
+    setSelectedStateId(id);
+  };
+
+  const updateTreeState = (id: string, patch: Partial<Omit<AnimationTreeState, "id">>) => {
+    engine?.updateAnimationTreeState(id, patch);
+    refreshTree();
+  };
+
+  const updateTreeTransition = (id: string, patch: Partial<Omit<AnimationTreeTransition, "id">>) => {
+    engine?.updateAnimationTreeTransition(id, patch);
+    refreshTree();
+  };
+
+  const beginStateDrag = (event: ReactPointerEvent, state: AnimationTreeState) => {
+    event.stopPropagation();
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const [originX, originY] = state.position;
+    const move = (moveEvent: PointerEvent) => {
+      const position: [number, number] = [
+        Math.max(0, originX + moveEvent.clientX - startX),
+        Math.max(0, originY + moveEvent.clientY - startY),
+      ];
+      engine?.updateAnimationTreeState(state.id, { position });
+      setTree((current) => current ? { ...current, states: current.states.map((item) => item.id === state.id ? { ...item, position } : item) } : current);
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      onRefresh();
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+
+  const addTreeTransition = () => {
+    if (!treeFrom || !treeTo || treeFrom === treeTo) {
+      onNotify("Escolha dois estados diferentes para conectar");
+      return;
+    }
+    const id = engine?.addAnimationTreeTransition(treeFrom, treeTo) ?? null;
+    refreshTree();
+    setSelectedTransitionId(id);
+  };
+
+  const toggleTreePreview = () => {
+    if (!engine || !tree?.states.length) {
+      onNotify("Adicione pelo menos um estado à árvore");
+      return;
+    }
+    const next = !treePreview;
+    engine.setPreviewTree(next);
+    setTreePreview(next);
+  };
+
+  const addTreeParameter = (type: AnimationTreeParameterType) => {
+    engine?.addAnimationTreeParameter(type);
+    refreshTree();
   };
 
   const addKey = (property: TrackProperty, boneName: string | null = null, targetNodeId: string | null = nodeId) => {
@@ -387,6 +498,7 @@ export function AnimationStudio({ engine, clips, selection, onRefresh, onNotify 
             <button type="button" className={view === "dopesheet" ? "is-active" : ""} onClick={() => setView("dopesheet")}>Dopesheet</button>
             <button type="button" className={view === "curves" ? "is-active" : ""} onClick={() => setView("curves")}>Curvas</button>
             <button type="button" className={view === "rig" ? "is-active" : ""} onClick={() => setView("rig")}>Rigging</button>
+            <button type="button" className={view === "tree" ? "is-active" : ""} onClick={() => setView("tree")}>Árvore</button>
           </div>
           <div className="anim-settings">
             <label>Duração<input type="number" min={0.1} step={0.1} value={clip.duration} onChange={(event) => { engine?.updateClip(clip.id, { duration: Math.max(0.1, Number(event.target.value)) }); onRefresh(); }} /></label>
@@ -526,6 +638,135 @@ export function AnimationStudio({ engine, clips, selection, onRefresh, onNotify 
                 </>
               ) : <p className="panel-empty">Escolha um osso no esqueleto para editar transformação, pesos ou poses.</p>}
             </section>
+          </div>
+        ) : view === "tree" ? (
+          <div className="anim-tree">
+            <div className="anim-tree__canvas">
+              {!tree || tree.states.length === 0 ? (
+                <div className="anim-tree__empty">
+                  <IconBolt size={24} />
+                  <strong>Árvore de animação vazia</strong>
+                  <p>Crie estados a partir das animações e conecte transições manuais, como no AnimationTree da Godot.</p>
+                  <button type="button" className="anim-button" onClick={createTree}><IconPlus size={13} /> Criar árvore com {clip.name}</button>
+                </div>
+              ) : (
+                <>
+                  <svg className="anim-tree__wires" width="100%" height="100%" aria-hidden="true">
+                    <defs>
+                      <marker id="anim-tree-arrow" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+                        <path d="M0,0 L10,4 L0,8 Z" fill="#5aa2ff" />
+                      </marker>
+                    </defs>
+                    {tree.transitions.map((transition) => {
+                      const from = tree.states.find((state) => state.id === transition.from);
+                      const to = tree.states.find((state) => state.id === transition.to);
+                      if (!from || !to) return null;
+                      const x1 = from.position[0] + 74;
+                      const y1 = from.position[1] + 30;
+                      const x2 = to.position[0] + 74;
+                      const y2 = to.position[1] + 30;
+                      return (
+                        <g key={transition.id} onClick={() => { setSelectedTransitionId(transition.id); setSelectedStateId(null); }} className="anim-tree__wire">
+                          <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="#5aa2ff" strokeWidth={2} markerEnd="url(#anim-tree-arrow)" />
+                          <text x={(x1 + x2) / 2} y={(y1 + y2) / 2 - 7} fill="#8fbfff" fontSize="10" textAnchor="middle">
+                            {transition.condition === "auto" ? "automático" : `${tree.parameters.find((parameter) => parameter.id === transition.parameterId)?.name ?? "?"} ${transition.compare} ${String(transition.value)}`}
+                          </text>
+                        </g>
+                      );
+                    })}
+                  </svg>
+                  {tree.states.map((state) => {
+                    const stateClip = clips.find((item) => item.id === state.clipId);
+                    return (
+                      <button
+                        key={state.id}
+                        type="button"
+                        className={`anim-tree__state${selectedStateId === state.id ? " is-selected" : ""}${tree.startStateId === state.id ? " is-start" : ""}`}
+                        style={{ left: state.position[0], top: state.position[1] }}
+                        onPointerDown={(event) => beginStateDrag(event, state)}
+                        onClick={() => { setSelectedStateId(state.id); setSelectedTransitionId(null); }}
+                      >
+                        <strong>{state.name}</strong>
+                        <small>{stateClip?.name ?? "Animação ausente"}</small>
+                        {tree.startStateId === state.id ? <i>início</i> : null}
+                      </button>
+                    );
+                  })}
+                </>
+              )}
+            </div>
+            <aside className="anim-tree__side">
+              <header className="anim-tree__head">
+                <div><strong>AnimationTree</strong><small>Estados, transições e parâmetros</small></div>
+                <div className="anim-tree__head-actions">
+                  <button type="button" className={`anim-button${treePreview ? " is-active" : ""}`} onClick={toggleTreePreview}>{treePreview ? "Parar prévia" : "Visualizar"}</button>
+                  <button type="button" className="anim-button" onClick={addTreeState}><IconPlus size={12} /> Estado</button>
+                </div>
+              </header>
+              <label className="animation-check"><input type="checkbox" checked={tree?.enabled ?? true} onChange={(event) => { engine?.updateAnimationTree({ enabled: event.target.checked }); refreshTree(); }} /> Ativa no play</label>
+              {treeState && tree ? (
+                <section className="anim-tree__panel">
+                  <h3>Estado selecionado</h3>
+                  <label>Nome<input value={treeState.name} onChange={(event) => updateTreeState(treeState.id, { name: event.target.value })} /></label>
+                  <label>Animação<SelectBox value={treeState.clipId} options={clips.map((item) => ({ value: item.id, label: item.name }))} onChange={(next) => updateTreeState(treeState.id, { clipId: next })} /></label>
+                  <label>Velocidade<input type="number" min={0} max={8} step={0.05} value={treeState.speed} onChange={(event) => updateTreeState(treeState.id, { speed: Number(event.target.value) })} /></label>
+                  <div className="anim-tree__row">
+                    <button type="button" className="anim-button" disabled={tree.startStateId === treeState.id} onClick={() => { engine?.setAnimationTreeStart(treeState.id); refreshTree(); }}>Definir início</button>
+                    <button type="button" className="anim-button is-danger" onClick={() => { if (window.confirm(`Excluir o estado ${treeState.name}?`)) { engine?.removeAnimationTreeState(treeState.id); setSelectedStateId(null); refreshTree(); } }}><IconTrash size={12} /> Excluir</button>
+                  </div>
+                </section>
+              ) : null}
+              {treeTransition && tree ? (
+                <section className="anim-tree__panel">
+                  <h3>Transição</h3>
+                  <p className="anim-tree__path">{tree.states.find((state) => state.id === treeTransition.from)?.name} → {tree.states.find((state) => state.id === treeTransition.to)?.name}</p>
+                  <label>Duração (s)<input type="number" min={0} max={10} step={0.05} value={treeTransition.duration} onChange={(event) => updateTreeTransition(treeTransition.id, { duration: Number(event.target.value) })} /></label>
+                  <label>Condição<SelectBox value={treeTransition.condition} options={[{ value: "auto", label: "Automática (fim da animação)" }, { value: "bool", label: "Booleano" }, { value: "float", label: "Float" }, { value: "trigger", label: "Trigger" }]} onChange={(next) => updateTreeTransition(treeTransition.id, { condition: next as AnimationTreeTransition["condition"] })} /></label>
+                  {treeTransition.condition !== "auto" ? (
+                    <label>Parâmetro<SelectBox value={treeTransition.parameterId ?? ""} options={[{ value: "", label: "Selecionar..." }, ...tree.parameters.map((parameter) => ({ value: parameter.id, label: parameter.name }))]} onChange={(next) => updateTreeTransition(treeTransition.id, { parameterId: next || null })} /></label>
+                  ) : null}
+                  {treeTransition.condition === "bool" || treeTransition.condition === "float" ? (
+                    <label>Comparação<SelectBox value={treeTransition.compare} options={[{ value: "==", label: "Igual" }, { value: "!=", label: "Diferente" }, { value: ">", label: "Maior" }, { value: ">=", label: "Maior ou igual" }, { value: "<", label: "Menor" }, { value: "<=", label: "Menor ou igual" }]} onChange={(next) => updateTreeTransition(treeTransition.id, { compare: next as AnimationTreeTransition["compare"] })} /></label>
+                  ) : null}
+                  {treeTransition.condition === "bool" || treeParameter?.type === "float" ? (
+                    treeTransition.condition === "bool" ? (
+                      <label className="animation-check"><input type="checkbox" checked={Boolean(treeTransition.value)} onChange={(event) => updateTreeTransition(treeTransition.id, { value: event.target.checked })} /> Valor esperado</label>
+                    ) : (
+                      <label>Valor<input type="number" step={0.1} value={Number(treeTransition.value)} onChange={(event) => updateTreeTransition(treeTransition.id, { value: Number(event.target.value) })} /></label>
+                    )
+                  ) : null}
+                  <button type="button" className="anim-button is-danger" onClick={() => { engine?.removeAnimationTreeTransition(treeTransition.id); setSelectedTransitionId(null); refreshTree(); }}><IconTrash size={12} /> Excluir transição</button>
+                </section>
+              ) : null}
+              <section className="anim-tree__panel">
+                <h3>Parâmetros</h3>
+                {tree?.parameters.length ? tree.parameters.map((parameter) => (
+                  <div key={parameter.id} className="anim-tree__param">
+                    <input value={parameter.name} onChange={(event) => { engine?.updateAnimationTreeParameter(parameter.id, { name: event.target.value }); refreshTree(); }} />
+                    <SelectBox value={parameter.type} options={[{ value: "bool", label: "Bool" }, { value: "float", label: "Float" }, { value: "trigger", label: "Trigger" }]} onChange={(next) => { engine?.updateAnimationTreeParameter(parameter.id, { type: next as AnimationTreeParameterType }); refreshTree(); }} />
+                    {parameter.type === "float" ? (
+                      <input type="number" step={0.1} value={Number(parameter.value)} onChange={(event) => { engine?.setAnimationTreeParameterValue(parameter.id, Number(event.target.value)); refreshTree(); }} />
+                    ) : parameter.type === "bool" ? (
+                      <input type="checkbox" checked={Boolean(parameter.value)} onChange={(event) => { engine?.setAnimationTreeParameterValue(parameter.id, event.target.checked); refreshTree(); }} />
+                    ) : (
+                      <button type="button" className="anim-button" onClick={() => { engine?.triggerAnimationTreeParameter(parameter.id); refreshTree(); }}>Disparar</button>
+                    )}
+                    <button type="button" className="anim-tree__trash" onClick={() => { engine?.removeAnimationTreeParameter(parameter.id); refreshTree(); }} aria-label="Excluir parâmetro"><IconTrash size={12} /></button>
+                  </div>
+                )) : <p className="panel-empty">Nenhum parâmetro. Crie um booleano, float ou trigger.</p>}
+                <div className="anim-tree__row">
+                  <button type="button" className="anim-button" onClick={() => addTreeParameter("bool")}>+ Bool</button>
+                  <button type="button" className="anim-button" onClick={() => addTreeParameter("float")}>+ Float</button>
+                  <button type="button" className="anim-button" onClick={() => addTreeParameter("trigger")}>+ Trigger</button>
+                </div>
+              </section>
+              <section className="anim-tree__panel">
+                <h3>Conectar estados</h3>
+                <label>De<SelectBox value={treeFrom} options={[{ value: "", label: "Selecionar..." }, ...(tree?.states.map((state) => ({ value: state.id, label: state.name })) ?? [])]} onChange={setTreeFrom} /></label>
+                <label>Para<SelectBox value={treeTo} options={[{ value: "", label: "Selecionar..." }, ...(tree?.states.map((state) => ({ value: state.id, label: state.name })) ?? [])]} onChange={setTreeTo} /></label>
+                <button type="button" className="anim-button" onClick={addTreeTransition}><IconPlus size={12} /> Criar transição</button>
+              </section>
+            </aside>
           </div>
         ) : view === "curves" ? (
 

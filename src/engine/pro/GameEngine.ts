@@ -4,7 +4,7 @@ import { TransformControls } from "three/examples/jsm/controls/TransformControls
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { clone as cloneSkeleton } from "three/examples/jsm/utils/SkeletonUtils.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
-import { sampleTrack } from "./AnimationPlayer";
+import { lerpColor, sampleTrack } from "./AnimationPlayer";
 import type { PreparedModel } from "./modelImport";
 import { InfiniteGrid } from "./infiniteGrid";
 import { normalizeAtmosphere, SkyAtmosphere } from "./skySystem";
@@ -25,6 +25,7 @@ import {
 } from "./persist";
 import {
   clone,
+  DEFAULT_ANIMATION_TREE,
   DEFAULT_BODY,
   DEFAULT_CAMERA,
   DEFAULT_LIGHT,
@@ -38,6 +39,11 @@ import {
   DEFAULT_TERRAIN,
   uid,
   type AnimationClip,
+  type AnimationTree,
+  type AnimationTreeParameter,
+  type AnimationTreeParameterType,
+  type AnimationTreeState,
+  type AnimationTreeTransition,
   type AnimTrack,
   type AssetCollection,
   type AssetFolder,
@@ -100,6 +106,23 @@ interface NodeRecord {
   audio?: THREE.Audio;
   modelMixer?: THREE.AnimationMixer;
   modelActions?: Map<string, THREE.AnimationAction>;
+}
+
+interface AnimationTreeTransitionRuntime {
+  fromId: string;
+  toId: string;
+  elapsed: number;
+  duration: number;
+  fromTime: number;
+  toTime: number;
+}
+
+interface AnimationTreeRuntime {
+  stateId: string;
+  stateTime: number;
+  stateFinished: boolean;
+  transition: AnimationTreeTransitionRuntime | null;
+  params: Record<string, number | boolean>;
 }
 
 interface ScriptInstance {
@@ -265,6 +288,8 @@ export class GameEngine {
   private previewClipId: string | null = null;
   private previewTime = 0;
   private previewPlaying = false;
+  private previewTree = false;
+  private animationTreeRuntime: AnimationTreeRuntime | null = null;
 
   private raf = 0;
   private lastFrame = performance.now();
@@ -1259,6 +1284,7 @@ export class GameEngine {
 
       if (this.playing && !this.paused) {
         this.playTime += delta;
+        this.stepAnimationTree(delta);
         this.updateAnimations();
         this.updateModelAnimations(delta);
         this.updatePlayerController(delta);
@@ -1266,6 +1292,8 @@ export class GameEngine {
         this.physics?.step(delta);
         this.updateParticles(delta);
         this.updatePlugins(delta);
+      } else if (this.previewTree) {
+        this.stepAnimationTree(delta);
       } else if (this.previewClipId && this.previewPlaying) {
         const clip = this.activeScene.clips.find((item) => item.id === this.previewClipId);
         if (clip) {
@@ -1573,6 +1601,7 @@ export class GameEngine {
   }
 
   private updateAnimations(): void {
+    if (this.animationTreeRuntime) return;
     for (const clip of this.activeScene.clips) {
       if (!clip.autoplay) continue;
       const duration = Math.max(0.001, clip.duration);
@@ -1587,25 +1616,174 @@ export class GameEngine {
       if (!record) continue;
       const value = sampleTrack(track, time);
       if (value === null) continue;
-      const target = track.boneName ? record.object.getObjectByName(track.boneName) : record.object;
-      if (!target) continue;
-      if (track.property === "position" && Array.isArray(value)) {
-        target.position.set(value[0] ?? 0, value[1] ?? 0, value[2] ?? 0);
-      } else if (track.property === "rotation" && Array.isArray(value)) {
-        target.rotation.set((value[0] ?? 0) * DEG, (value[1] ?? 0) * DEG, (value[2] ?? 0) * DEG);
-      } else if (track.property === "scale" && Array.isArray(value)) {
-        target.scale.set(value[0] ?? 1, value[1] ?? 1, value[2] ?? 1);
-      } else if (track.property === "visible") {
-        target.visible = Boolean(value);
-      } else if (track.property === "opacity" && record.material) {
-        const material = record.material as THREE.Material & { opacity: number; transparent: boolean };
-        material.opacity = Number(value);
-        material.transparent = Number(value) < 1;
-        material.needsUpdate = true;
-      } else if (track.property === "color" && record.material && "color" in record.material) {
-        (record.material as THREE.MeshStandardMaterial).color.set(String(value));
+      this.applyTrackValue(record, track, value);
+    }
+  }
+
+  private applyTrackValue(record: NodeRecord, track: AnimTrack, value: AnimKeyframe["value"]): void {
+    const target = track.boneName ? record.object.getObjectByName(track.boneName) : record.object;
+    if (!target) return;
+    if (track.property === "position" && Array.isArray(value)) {
+      target.position.set(value[0] ?? 0, value[1] ?? 0, value[2] ?? 0);
+    } else if (track.property === "rotation" && Array.isArray(value)) {
+      target.rotation.set((value[0] ?? 0) * DEG, (value[1] ?? 0) * DEG, (value[2] ?? 0) * DEG);
+    } else if (track.property === "scale" && Array.isArray(value)) {
+      target.scale.set(value[0] ?? 1, value[1] ?? 1, value[2] ?? 1);
+    } else if (track.property === "visible") {
+      target.visible = Boolean(value);
+    } else if (track.property === "opacity" && record.material) {
+      const material = record.material as THREE.Material & { opacity: number; transparent: boolean };
+      material.opacity = Number(value);
+      material.transparent = Number(value) < 1;
+      material.needsUpdate = true;
+    } else if (track.property === "color" && record.material && "color" in record.material) {
+      (record.material as THREE.MeshStandardMaterial).color.set(String(value));
+    }
+  }
+
+  private startAnimationTree(preview = false): void {
+    const tree = this.activeScene.animationTree;
+    this.animationTreeRuntime = null;
+    this.previewTree = preview;
+    if (!tree?.enabled || tree.states.length === 0) return;
+    const state = tree.states.find((item) => item.id === tree.startStateId) ?? tree.states[0];
+    if (!state) return;
+    const params: Record<string, number | boolean> = {};
+    for (const parameter of tree.parameters) params[parameter.name] = parameter.type === "trigger" ? false : parameter.value;
+    this.animationTreeRuntime = { stateId: state.id, stateTime: 0, stateFinished: false, transition: null, params };
+    this.applyClip(this.treeClip(state), 0);
+  }
+
+  private treeClip(state: AnimationTreeState): AnimationClip {
+    return this.activeScene.clips.find((clip) => clip.id === state.clipId) ?? {
+      id: state.clipId,
+      name: state.name,
+      duration: 0.001,
+      loop: false,
+      autoplay: false,
+      tracks: [],
+    };
+  }
+
+  private animationTreeConditionMet(transition: AnimationTreeTransition, tree: AnimationTree, runtime: AnimationTreeRuntime): boolean {
+    if (transition.condition === "auto") return runtime.stateFinished;
+    const parameter = tree.parameters.find((item) => item.id === transition.parameterId);
+    if (!parameter) return false;
+    const current = runtime.params[parameter.name];
+    if (transition.condition === "trigger") {
+      if (!Boolean(current)) return false;
+      runtime.params[parameter.name] = false;
+      return true;
+    }
+    if (transition.condition === "bool") {
+      const matches = Boolean(current) === Boolean(transition.value);
+      return transition.compare === "!=" ? !matches : matches;
+    }
+    const left = Number(current);
+    const right = Number(transition.value);
+    if (transition.compare === ">") return left > right;
+    if (transition.compare === ">=") return left >= right;
+    if (transition.compare === "<") return left < right;
+    if (transition.compare === "<=") return left <= right;
+    if (transition.compare === "!=") return left !== right;
+    return left === right;
+  }
+
+  private stepAnimationTree(delta: number): void {
+    const tree = this.activeScene.animationTree;
+    const runtime = this.animationTreeRuntime;
+    if (!tree?.enabled || !runtime) return;
+    const runtimeTransition = runtime.transition;
+    if (runtimeTransition) {
+      const fromState = tree.states.find((item) => item.id === runtimeTransition.fromId);
+      const toState = tree.states.find((item) => item.id === runtimeTransition.toId);
+      if (!fromState || !toState) {
+        runtime.transition = null;
+        return;
+      }
+      const fromClip = this.treeClip(fromState);
+      const toClip = this.treeClip(toState);
+      runtimeTransition.elapsed += delta;
+      runtimeTransition.fromTime = this.advanceClipTime(fromClip, runtimeTransition.fromTime, delta * fromState.speed);
+      runtimeTransition.toTime = this.advanceClipTime(toClip, runtimeTransition.toTime, delta * toState.speed);
+      const weight = runtimeTransition.duration <= 0 ? 1 : Math.min(1, runtimeTransition.elapsed / runtimeTransition.duration);
+      if (weight >= 1) {
+        runtime.stateId = toState.id;
+        runtime.stateTime = runtimeTransition.toTime;
+        runtime.transition = null;
+        runtime.stateFinished = false;
+        this.applyClip(toClip, runtime.stateTime);
+      } else {
+        this.applyClipBlend(fromClip, runtimeTransition.fromTime, toClip, runtimeTransition.toTime, weight);
+      }
+      return;
+    }
+    const state = tree.states.find((item) => item.id === runtime.stateId);
+    if (!state) return;
+    const clip = this.treeClip(state);
+    const duration = Math.max(0.001, clip.duration);
+    runtime.stateTime += delta * Math.max(0, state.speed);
+    if (clip.loop) {
+      if (runtime.stateTime >= duration) {
+        runtime.stateFinished = true;
+        runtime.stateTime %= duration;
+      }
+    } else if (runtime.stateTime >= duration) {
+      runtime.stateTime = duration;
+      runtime.stateFinished = true;
+    }
+    const transition = tree.transitions.find((item) => item.from === state.id && this.animationTreeConditionMet(item, tree, runtime));
+    if (transition) {
+      const next = tree.states.find((item) => item.id === transition.to);
+      if (next) {
+        runtime.transition = {
+          fromId: state.id,
+          toId: next.id,
+          elapsed: 0,
+          duration: Math.max(0, transition.duration),
+          fromTime: runtime.stateTime,
+          toTime: 0,
+        };
+        runtime.stateFinished = false;
+        this.applyClipBlend(clip, runtime.stateTime, this.treeClip(next), 0, 0);
+        return;
       }
     }
+    this.applyClip(clip, runtime.stateTime);
+  }
+
+  private advanceClipTime(clip: AnimationClip, time: number, delta: number): number {
+    const duration = Math.max(0.001, clip.duration);
+    const next = time + delta;
+    if (clip.loop) return next % duration;
+    return Math.min(duration, next);
+  }
+
+  private applyClipBlend(a: AnimationClip, timeA: number, b: AnimationClip, timeB: number, weight: number): void {
+    const tracks = new Map<string, { track: AnimTrack; valueA: AnimKeyframe["value"] | null; valueB: AnimKeyframe["value"] | null }>();
+    const add = (clip: AnimationClip, time: number, side: "valueA" | "valueB") => {
+      for (const track of clip.tracks) {
+        const key = `${track.nodeId}|${track.boneName ?? ""}|${track.property}`;
+        const entry = tracks.get(key) ?? { track, valueA: null, valueB: null };
+        entry[side] = sampleTrack(track, time);
+        tracks.set(key, entry);
+      }
+    };
+    add(a, timeA, "valueA");
+    add(b, timeB, "valueB");
+    for (const entry of tracks.values()) {
+      const record = this.records.get(entry.track.nodeId);
+      if (!record) continue;
+      const value = entry.valueA === null ? entry.valueB : entry.valueB === null ? entry.valueA : this.blendTrackValue(entry.track, entry.valueA, entry.valueB, weight);
+      if (value !== null) this.applyTrackValue(record, entry.track, value);
+    }
+  }
+
+  private blendTrackValue(track: AnimTrack, a: AnimKeyframe["value"], b: AnimKeyframe["value"], t: number): AnimKeyframe["value"] {
+    if (Array.isArray(a) && Array.isArray(b)) return a.map((value, index) => value + ((b[index] ?? value) - value) * t);
+    if (typeof a === "number" && typeof b === "number") return a + (b - a) * t;
+    if (typeof a === "string" && typeof b === "string") return track.property === "color" ? lerpColor(a, b, t) : (t < 1 ? a : b);
+    return t < 0.5 ? a : b;
   }
 
   private updateParticles(delta: number): void {
@@ -3022,6 +3200,7 @@ export class GameEngine {
     this.startScripts();
     this.startAudio();
     this.startPlayer();
+    this.startAnimationTree();
     const activeCamera = this.getActiveCameraNode();
     if (!activeCamera) this.log("Nenhuma câmera ativa: a câmera do editor será usada", "warn");
     this.log(`Executando ${this.activeScene.name}`, "info");
@@ -3039,6 +3218,8 @@ export class GameEngine {
   stop(): void {
     if (!this.playing) {
       this.previewPlaying = false;
+      this.previewTree = false;
+      this.animationTreeRuntime = null;
       this.buildScene();
       this.callbacks.onPlay?.(false);
       return;
@@ -3050,6 +3231,8 @@ export class GameEngine {
     this.lookDragging = false;
     this.player = null;
     this.playerNodeId = null;
+    this.animationTreeRuntime = null;
+    this.previewTree = false;
     this.stopAudio();
     this.physics?.dispose();
     this.physics = null;
@@ -5239,6 +5422,194 @@ export class GameEngine {
     return clone(this.activeScene.clips);
   }
 
+  getAnimationTree(): AnimationTree | null {
+    return this.activeScene.animationTree ? clone(this.activeScene.animationTree) : null;
+  }
+
+  private ensureAnimationTree(): AnimationTree {
+    if (!this.activeScene.animationTree) this.activeScene.animationTree = clone(DEFAULT_ANIMATION_TREE);
+    return this.activeScene.animationTree;
+  }
+
+  private uniqueAnimationTreeName(base: string, used: string[]): string {
+    let name = base.trim() || "Estado";
+    let index = 2;
+    while (used.includes(name)) name = `${base.trim() || "Estado"} ${index++}`;
+    return name;
+  }
+
+  updateAnimationTree(patch: Partial<Pick<AnimationTree, "enabled" | "startStateId">>): void {
+    this.beginEdit();
+    const tree = this.ensureAnimationTree();
+    Object.assign(tree, patch);
+    if (tree.startStateId && !tree.states.some((state) => state.id === tree.startStateId)) {
+      tree.startStateId = tree.states[0]?.id ?? null;
+    }
+    this.queueSave();
+  }
+
+  addAnimationTreeState(clipId: string | null = null, name?: string): string | null {
+    const clip = this.activeScene.clips.find((item) => item.id === clipId)
+      ?? this.activeScene.clips.find((item) => item.id === this.previewClipId)
+      ?? this.activeScene.clips[0];
+    if (!clip) return null;
+    this.beginEdit();
+    const tree = this.ensureAnimationTree();
+    const state: AnimationTreeState = {
+      id: uid(),
+      name: this.uniqueAnimationTreeName(name ?? clip.name, tree.states.map((item) => item.name)),
+      clipId: clip.id,
+      position: [40 + (tree.states.length % 4) * 190, 50 + Math.floor(tree.states.length / 4) * 130],
+      speed: 1,
+    };
+    tree.states.push(state);
+    if (!tree.startStateId) tree.startStateId = state.id;
+    this.queueSave();
+    return state.id;
+  }
+
+  updateAnimationTreeState(id: string, patch: Partial<Omit<AnimationTreeState, "id">>): void {
+    const tree = this.activeScene.animationTree;
+    const state = tree?.states.find((item) => item.id === id);
+    if (!tree || !state) return;
+    this.beginEdit();
+    Object.assign(state, patch);
+    state.speed = Math.max(0, state.speed);
+    this.queueSave();
+  }
+
+  removeAnimationTreeState(id: string): void {
+    const tree = this.activeScene.animationTree;
+    if (!tree) return;
+    this.beginEdit();
+    tree.states = tree.states.filter((state) => state.id !== id);
+    tree.transitions = tree.transitions.filter((transition) => transition.from !== id && transition.to !== id);
+    if (tree.startStateId === id) tree.startStateId = tree.states[0]?.id ?? null;
+    this.queueSave();
+  }
+
+  addAnimationTreeTransition(from: string, to: string): string | null {
+    const tree = this.activeScene.animationTree;
+    if (!tree || from === to || !tree.states.some((state) => state.id === from) || !tree.states.some((state) => state.id === to)) return null;
+    const existing = tree.transitions.find((transition) => transition.from === from && transition.to === to);
+    if (existing) return existing.id;
+    this.beginEdit();
+    const transition: AnimationTreeTransition = {
+      id: uid(),
+      from,
+      to,
+      duration: 0.25,
+      condition: "auto",
+      parameterId: tree.parameters.find((parameter) => parameter.type === "bool")?.id ?? null,
+      compare: "==",
+      value: true,
+    };
+    tree.transitions.push(transition);
+    this.queueSave();
+    return transition.id;
+  }
+
+  updateAnimationTreeTransition(id: string, patch: Partial<Omit<AnimationTreeTransition, "id">>): void {
+    const tree = this.activeScene.animationTree;
+    const transition = tree?.transitions.find((item) => item.id === id);
+    if (!tree || !transition) return;
+    this.beginEdit();
+    Object.assign(transition, patch);
+    transition.duration = Math.max(0, transition.duration);
+    this.queueSave();
+  }
+
+  removeAnimationTreeTransition(id: string): void {
+    const tree = this.activeScene.animationTree;
+    if (!tree) return;
+    this.beginEdit();
+    tree.transitions = tree.transitions.filter((transition) => transition.id !== id);
+    this.queueSave();
+  }
+
+  addAnimationTreeParameter(type: AnimationTreeParameterType = "bool", name?: string): string {
+    this.beginEdit();
+    const tree = this.ensureAnimationTree();
+    const parameter: AnimationTreeParameter = {
+      id: uid(),
+      name: this.uniqueAnimationTreeName(name ?? (type === "float" ? "velocidade" : type === "trigger" ? "gatilho" : "condicao"), tree.parameters.map((item) => item.name)),
+      type,
+      value: type === "float" ? 0 : false,
+    };
+    tree.parameters.push(parameter);
+    this.queueSave();
+    return parameter.id;
+  }
+
+  updateAnimationTreeParameter(id: string, patch: Partial<Omit<AnimationTreeParameter, "id">>): void {
+    const tree = this.activeScene.animationTree;
+    const parameter = tree?.parameters.find((item) => item.id === id);
+    if (!tree || !parameter) return;
+    this.beginEdit();
+    const oldName = parameter.name;
+    Object.assign(parameter, patch);
+    if (patch.name !== undefined) parameter.name = patch.name.trim() || oldName;
+    if (patch.type !== undefined && parameter.type !== "float" && typeof parameter.value === "number") parameter.value = Boolean(parameter.value);
+    if (patch.type === "float" && typeof parameter.value === "boolean") parameter.value = parameter.value ? 1 : 0;
+    if (this.animationTreeRuntime) {
+      delete this.animationTreeRuntime.params[oldName];
+      this.animationTreeRuntime.params[parameter.name] = parameter.type === "trigger" ? false : parameter.value;
+    }
+    this.queueSave();
+  }
+
+  removeAnimationTreeParameter(id: string): void {
+    const tree = this.activeScene.animationTree;
+    if (!tree) return;
+    this.beginEdit();
+    const parameter = tree.parameters.find((item) => item.id === id);
+    tree.parameters = tree.parameters.filter((item) => item.id !== id);
+    for (const transition of tree.transitions) if (transition.parameterId === id) transition.parameterId = null;
+    if (parameter && this.animationTreeRuntime) delete this.animationTreeRuntime.params[parameter.name];
+    this.queueSave();
+  }
+
+  setAnimationTreeStart(id: string): void {
+    this.updateAnimationTree({ startStateId: id });
+  }
+
+  setAnimationTreeParameterValue(id: string, value: number | boolean): void {
+    const tree = this.activeScene.animationTree;
+    const parameter = tree?.parameters.find((item) => item.id === id);
+    if (!tree || !parameter) return;
+    parameter.value = value;
+    if (this.animationTreeRuntime) this.animationTreeRuntime.params[parameter.name] = value;
+    this.queueSave();
+  }
+
+  triggerAnimationTreeParameter(id: string): void {
+    const tree = this.activeScene.animationTree;
+    const parameter = tree?.parameters.find((item) => item.id === id);
+    if (!tree || !parameter) return;
+    parameter.value = true;
+    if (this.animationTreeRuntime) this.animationTreeRuntime.params[parameter.name] = true;
+    this.queueSave();
+  }
+
+  getAnimationTreeRuntime(): { stateId: string; transitionTo: string | null } | null {
+    const runtime = this.animationTreeRuntime;
+    if (!runtime) return null;
+    return { stateId: runtime.stateId, transitionTo: runtime.transition?.toId ?? null };
+  }
+
+  setPreviewTree(enabled: boolean): void {
+    this.previewPlaying = false;
+    if (enabled) {
+      this.previewTree = true;
+      this.startAnimationTree(true);
+      return;
+    }
+    this.previewTree = false;
+    this.animationTreeRuntime = null;
+    const clip = this.activeScene.clips.find((item) => item.id === this.previewClipId);
+    if (clip) this.applyClip(clip, 0);
+  }
+
   getPreviewState(): { clipId: string | null; time: number; playing: boolean } {
     return { clipId: this.previewClipId, time: this.previewTime, playing: this.previewPlaying };
   }
@@ -5248,6 +5619,8 @@ export class GameEngine {
     this.previewClipId = clipId;
     this.previewTime = 0;
     this.previewPlaying = false;
+    this.previewTree = false;
+    this.animationTreeRuntime = null;
     const clip = this.activeScene.clips.find((item) => item.id === clipId);
     if (clip) this.applyClip(clip, 0);
   }
@@ -5257,12 +5630,18 @@ export class GameEngine {
     if (!clip) return;
     this.previewTime = clamp(time, 0, clip.duration);
     this.previewPlaying = false;
+    this.previewTree = false;
+    this.animationTreeRuntime = null;
     this.applyClip(clip, this.previewTime);
   }
 
   setPreviewPlaying(playing: boolean): void {
     if (!this.previewClipId) return;
     this.previewPlaying = playing;
+    if (playing) {
+      this.previewTree = false;
+      this.animationTreeRuntime = null;
+    }
   }
 
   createClip(name = "Animação", folderId: string | null = null): string {
