@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { prepareModelFiles, type PreparedModel } from "../../engine/pro/modelImport";
+import { MODEL_UNIT_LABELS, prepareModelFiles, type ModelAnchor, type ModelUnits, type PreparedModel } from "../../engine/pro/modelImport";
 import { IconClose, IconCube } from "../icons";
 
 interface ModelImportDialogProps {
@@ -110,13 +110,15 @@ export function ModelImportDialog({ files, onCancel, onConfirm }: ModelImportDia
   const [prepared, setPrepared] = useState<PreparedModel | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [addToScene, setAddToScene] = useState(true);
+  const [units, setUnits] = useState<ModelUnits>("auto");
+  const [anchor, setAnchor] = useState<ModelAnchor>("base");
   const preparedRef = useRef<PreparedModel | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     setPrepared(null);
     setError(null);
-    void prepareModelFiles(files)
+    void prepareModelFiles(files, { units, anchor })
       .then((model) => {
         if (cancelled) {
           model.dispose();
@@ -133,7 +135,7 @@ export function ModelImportDialog({ files, onCancel, onConfirm }: ModelImportDia
       preparedRef.current?.dispose();
       preparedRef.current = null;
     };
-  }, [files]);
+  }, [files, units, anchor]);
 
   const close = () => {
     preparedRef.current?.dispose();
@@ -183,13 +185,27 @@ export function ModelImportDialog({ files, onCancel, onConfirm }: ModelImportDia
             </div>
             <aside className="model-import__info">
               <section>
-                <h3>Dimensões no editor</h3>
-                <div className="model-import__dimensions">
-                  <div><span>Largura X</span><strong>{formatDimension(prepared.dimensions[0])}</strong></div>
-                  <div><span>Altura Y</span><strong>{formatDimension(prepared.dimensions[1])}</strong></div>
-                  <div><span>Profundidade Z</span><strong>{formatDimension(prepared.dimensions[2])}</strong></div>
+                <h3>Escala e dimensões</h3>
+                <div className="model-import__field">
+                  <span>Unidade do arquivo</span>
+                  <select value={units} onChange={(event) => setUnits(event.target.value as ModelUnits)}>
+                    {(Object.keys(MODEL_UNIT_LABELS) as ModelUnits[]).map((value) => <option key={value} value={value}>{MODEL_UNIT_LABELS[value]}</option>)}
+                  </select>
                 </div>
-                <p className="model-import__note">A escala real é preservada. Arquivos em centímetros ou milímetros são convertidos automaticamente; mapas e modelos grandes permanecem no tamanho real para manter a proporção do jogo.</p>
+                <div className="model-import__field">
+                  <span>Pivô</span>
+                  <select value={anchor} onChange={(event) => setAnchor(event.target.value as ModelAnchor)}>
+                    <option value="base">Base no chão</option>
+                    <option value="center">Centro no chão</option>
+                    <option value="keep">Manter original</option>
+                  </select>
+                </div>
+                <div className="model-import__dimensions">
+                  <div><span>Largura X</span><strong>{formatDimension(prepared.dimensions[0])} m</strong></div>
+                  <div><span>Altura Y</span><strong>{formatDimension(prepared.dimensions[1])} m</strong></div>
+                  <div><span>Profundidade Z</span><strong>{formatDimension(prepared.dimensions[2])} m</strong></div>
+                </div>
+                <p className="model-import__note">1 unidade = 1 metro. {prepared.unitLabel}. Use a unidade do arquivo para corrigir modelos autorais em cm, mm, polegadas ou pés. O pivô “Base no chão” coloca o modelo apoiado em Y = 0.</p>
               </section>
 
               <section>

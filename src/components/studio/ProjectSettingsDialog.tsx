@@ -95,7 +95,7 @@ export function ProjectSettingsDialog({ engine, scene, render, cover, onRefresh,
 
   const applyQuality = (next: "performance" | "balanced" | "quality") => {
     if (next === "performance") setRender({ toneMapping: "none", exposure: 1, shadowType: "basic", pixelRatio: 0.75 });
-    else if (next === "balanced") setRender({ toneMapping: "aces", exposure: 1, shadowType: "pcf", pixelRatio: 1 });
+    else if (next === "balanced") setRender({ toneMapping: "aces", exposure: 1, shadowType: "pcf", pixelRatio: 1.5 });
     else setRender({ toneMapping: "aces", exposure: 1.05, shadowType: "pcf", pixelRatio: 2 });
   };
 

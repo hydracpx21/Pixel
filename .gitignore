@@ -5,3 +5,8 @@ dist/
 .DS_Store
 *.tsbuildinfo
 server/data/
+public/downloads/*.apk
+
+# Release artifacts
+pixel-engine-*.apk
+pixel-engine-*.apk.sha256

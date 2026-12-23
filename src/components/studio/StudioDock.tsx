@@ -376,6 +376,7 @@ export function ScriptsPanel({ engine, selection, onRefresh, onNotify, full = fa
   const selectedAssetScript = selection?.kind === "asset" && selection.assetKind === "scripts" ? selection.id : null;
   const [activeId, setActiveId] = useState<string | null>(selectedAssetScript);
   const [draft, setDraft] = useState("");
+  const [expanded, setExpanded] = useState(false);
   const gutterRef = useRef<HTMLDivElement>(null);
   const active = scripts.find((script) => script.id === activeId) ?? scripts[0];
   const selectedNode = selection?.kind === "node" ? selection.node : null;
@@ -449,7 +450,7 @@ export function ScriptsPanel({ engine, selection, onRefresh, onNotify, full = fa
 
   const lines = Math.max(1, draft.split("\n").length);
   return (
-    <div className={`scripts-editor${full ? " scripts-editor--full" : ""}`}>
+    <div className={`scripts-editor${full ? " scripts-editor--full" : ""}${expanded ? " scripts-editor--expanded" : ""}`}>
       <aside className="scripts-editor__list">
         <div className="scripts-editor__list-head">
           <strong>JavaScript</strong>
@@ -476,6 +477,7 @@ export function ScriptsPanel({ engine, selection, onRefresh, onNotify, full = fa
                 <button type="button" className="animation-action" onClick={save} title="Salvar script (Ctrl+S)"><IconSave size={12} /> Salvar</button>
                 <button type="button" className="animation-action" onClick={() => { engine?.play(); onRefresh(); }}><IconPlay size={12} /> Executar</button>
                 <button type="button" className="animation-action is-danger" onClick={() => { engine?.stop(); onRefresh(); }}><IconStop size={12} /> Parar</button>
+                <button type="button" className={`animation-action${expanded ? " is-active" : ""}`} onClick={() => setExpanded((value) => !value)}>{expanded ? "Sair da tela cheia" : "Tela cheia"}</button>
               </div>
             </header>
             <div className="scripts-editor__code">
@@ -487,13 +489,25 @@ export function ScriptsPanel({ engine, selection, onRefresh, onNotify, full = fa
                 onChange={(event) => setDraft(event.target.value)}
                 onScroll={(event) => { if (gutterRef.current) gutterRef.current.scrollTop = event.currentTarget.scrollTop; }}
                 onBlur={save}
-                onKeyDown={(event) => { if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") { event.preventDefault(); save(); } }}
+                onKeyDown={(event) => {
+                  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") { event.preventDefault(); save(); return; }
+                  if ((event.ctrlKey || event.metaKey) && event.key === "Enter") { event.preventDefault(); save(); engine?.play(); onRefresh(); return; }
+                  if (event.key === "Tab") {
+                    event.preventDefault();
+                    const field = event.currentTarget;
+                    const start = field.selectionStart;
+                    const end = field.selectionEnd;
+                    setDraft((current) => `${current.slice(0, start)}  ${current.slice(end)}`);
+                    requestAnimationFrame(() => { field.selectionStart = field.selectionEnd = start + 2; });
+                  }
+                }}
                 spellCheck={false}
+                wrap="off"
                 aria-label="Código do script"
               />
             </div>
             <footer className="scripts-editor__footer">
-              <span>{lines} linhas · JavaScript</span>
+              <span>{lines} linhas · sem limite · JavaScript</span>
               <div className="scripts-editor__attach">
                 {selectedNode ? <button type="button" className={`animation-action${attachedToNode ? " is-active" : ""}`} onClick={attachedToNode ? removeNode : attachNode}><IconCheck size={12} /> {attachedToNode ? "Remover do nó" : "Anexar ao nó"}</button> : <span>Selecione um nó para anexar.</span>}
                 {model ? <button type="button" className={`animation-action${attachedToModel ? " is-active" : ""}`} onClick={attachedToModel ? removeModel : attachModel}><IconCube size={12} /> {attachedToModel ? "Remover do modelo" : "Anexar ao modelo"}</button> : null}

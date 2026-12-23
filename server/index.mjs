@@ -6,6 +6,7 @@ import { WebSocketServer } from "ws";
 import { CollabHub, sendJson } from "./collab.mjs";
 import { McpHub } from "./mcp.mjs";
 import { ExportHub } from "./export.mjs";
+import { UpdateHub } from "./updates.mjs";
 
 const root = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 const dataDir = path.join(root, "server", "data");
@@ -14,6 +15,7 @@ const port = Number(process.env.PORT || 12001);
 const collab = new CollabHub(dataDir);
 const mcp = new McpHub(dataDir, root);
 const exporter = new ExportHub(dataDir, root);
+const updates = new UpdateHub(dataDir, root);
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -78,6 +80,7 @@ const server = http.createServer(async (req, res) => {
     if (await collab.handleHttp(req, res, url)) return;
     if (await mcp.handleHttp(req, res, url)) return;
     if (await exporter.handleHttp(req, res, url)) return;
+    if (await updates.handleHttp(req, res, url)) return;
     if (url.pathname === "/api/health") {
       sendJson(res, 200, {
         ok: true,

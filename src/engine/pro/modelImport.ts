@@ -11,31 +11,58 @@ import type { ModelAssetStats } from "./types";
 export const MODEL_EXTENSIONS = ["fbx", "obj", "dae", "gltf", "glb", "stl"] as const;
 const MODEL_MAX_SIZE = 10000;
 
-interface ModelScaleOptions {
-  format?: string;
-  fbxUnitScaleFactor?: number;
+export type ModelUnits = "auto" | "meters" | "centimeters" | "millimeters" | "inches" | "feet";
+export type ModelAnchor = "base" | "center" | "keep";
+
+export interface ModelImportOptions {
+  units?: ModelUnits;
+  anchor?: ModelAnchor;
+}
+
+const UNIT_FACTORS: Record<Exclude<ModelUnits, "auto">, number> = {
+  meters: 1,
+  centimeters: 0.01,
+  millimeters: 0.001,
+  inches: 0.0254,
+  feet: 0.3048,
+};
+
+export const MODEL_UNIT_LABELS: Record<ModelUnits, string> = {
+  auto: "Automático (metros)",
+  meters: "Metros (m)",
+  centimeters: "Centímetros (cm)",
+  millimeters: "Milímetros (mm)",
+  inches: "Polegadas (in)",
+  feet: "Pés (ft)",
+};
+
+/**
+ * Returns the factor that converts the asset's authored units to meters.
+ * glTF/GLB and DAE are already converted by their loaders; FBX exposes its
+ * unit scale in metadata. OBJ/STL carry no unit, so they are assumed meters
+ * instead of guessing from the bounding box (guessing made props miniature).
+ */
+export function modelUnitScale(
+  format: string | undefined,
+  fbxUnitScaleFactor: number | undefined,
+  units: ModelUnits = "auto",
+): number {
+  if (units !== "auto") return UNIT_FACTORS[units];
+  const kind = format?.toLocaleLowerCase();
+  if (kind === "fbx" && Number.isFinite(fbxUnitScaleFactor) && (fbxUnitScaleFactor ?? 0) > 0) {
+    return (fbxUnitScaleFactor as number) / 100;
+  }
+  return 1;
 }
 
 export function modelAutoScale(
   dimensions?: [number, number, number] | null,
-  options: ModelScaleOptions = {},
+  options: { format?: string; fbxUnitScaleFactor?: number; units?: ModelUnits } = {},
 ): number {
   const [x = 0, y = 0, z = 0] = dimensions ?? [];
   const max = Math.max(x, y, z);
   if (!Number.isFinite(max) || max <= 0) return 1;
-  const format = options.format?.toLowerCase();
-  let unitScale = 1;
-  if (format === "fbx" && Number.isFinite(options.fbxUnitScaleFactor) && (options.fbxUnitScaleFactor ?? 0) > 0) {
-    unitScale = (options.fbxUnitScaleFactor as number) / 100;
-  } else if (format !== "dae" && format !== "glb" && format !== "gltf") {
-    // OBJ/STL e arquivos antigos não carregam unidade: converte apenas quando
-    // o tamanho indica claramente centímetros/milímetros. Mapas grandes em
-    // metros são preservados; o limite acima é apenas uma proteção contra
-    // arquivos corrompidos com dimensões absurdas.
-    const tall = y >= Math.max(x, z) * 0.5;
-    if (max > 2000) unitScale = 0.001;
-    else if (max > 50 && tall) unitScale = 0.01;
-  }
+  const unitScale = modelUnitScale(options.format, options.fbxUnitScaleFactor, options.units);
   const realSize = max * unitScale;
   if (realSize > MODEL_MAX_SIZE) return MODEL_MAX_SIZE / max;
   return unitScale;
@@ -48,7 +75,10 @@ export interface PreparedModel {
   sourceBytes: number;
   stats: ModelAssetStats;
   dimensions: [number, number, number];
+  bounds: { min: [number, number, number]; max: [number, number, number] };
   center: [number, number, number];
+  unitScale: number;
+  unitLabel: string;
   animations: string[];
   rootName: string;
   scene: THREE.Object3D;
@@ -310,7 +340,7 @@ async function arrayBufferToDataUrl(buffer: ArrayBuffer): Promise<string> {
   });
 }
 
-export async function prepareModelFiles(files: File[]): Promise<PreparedModel> {
+export async function prepareModelFiles(files: File[], options: ModelImportOptions = {}): Promise<PreparedModel> {
   const entry = files.find((file) => (MODEL_EXTENSIONS as readonly string[]).includes(extensionOf(file.name)));
   if (!entry) {
     throw new Error("Selecione um arquivo de modelo FBX, OBJ, DAE, glTF, GLB ou STL.");
@@ -324,21 +354,32 @@ export async function prepareModelFiles(files: File[]): Promise<PreparedModel> {
     await waitForResources(resourceManager.idle);
     await new Promise<void>((resolve) => window.setTimeout(resolve, 150));
     normalizeScene(parsed.scene);
+    const format = extensionOf(entry.name);
+    const fbxUnitScaleFactor = parsed.scene.userData.unitScaleFactor;
     const box = new THREE.Box3().setFromObject(parsed.scene, true);
     const size = box.isEmpty() ? new THREE.Vector3() : box.getSize(new THREE.Vector3());
-    const center = box.isEmpty() ? new THREE.Vector3() : box.getCenter(new THREE.Vector3());
-    const fbxUnitScaleFactor = parsed.scene.userData.unitScaleFactor;
-    const autoScale = modelAutoScale([size.x, size.y, size.z], {
-      format: extensionOf(entry.name),
+    const scale = modelAutoScale([size.x, size.y, size.z], {
+      format,
       fbxUnitScaleFactor: typeof fbxUnitScaleFactor === "number" ? fbxUnitScaleFactor : undefined,
+      units: options.units,
     });
-    if (autoScale !== 1) {
-      parsed.scene.scale.multiplyScalar(autoScale);
+    if (scale !== 1) {
+      parsed.scene.scale.multiplyScalar(scale);
+    }
+
+    const anchor = options.anchor ?? "base";
+    parsed.scene.updateMatrixWorld(true);
+    box.setFromObject(parsed.scene, true);
+    if (!box.isEmpty() && anchor !== "keep") {
+      const center = box.getCenter(new THREE.Vector3());
+      parsed.scene.position.x -= center.x;
+      parsed.scene.position.z -= center.z;
+      parsed.scene.position.y -= anchor === "base" ? box.min.y : center.y;
       parsed.scene.updateMatrixWorld(true);
       box.setFromObject(parsed.scene, true);
-      size.copy(box.getSize(new THREE.Vector3()));
-      center.copy(box.getCenter(new THREE.Vector3()));
     }
+    const finalSize = box.isEmpty() ? new THREE.Vector3() : box.getSize(new THREE.Vector3());
+    const finalCenter = box.isEmpty() ? new THREE.Vector3() : box.getCenter(new THREE.Vector3());
     const stats = collectStats(parsed.scene, parsed.clips);
 
     const exporter = new GLTFExporter();
@@ -351,12 +392,22 @@ export async function prepareModelFiles(files: File[]): Promise<PreparedModel> {
 
     return {
       fileName: entry.name,
-      format: extensionOf(entry.name).toLocaleUpperCase(),
+      format: format.toLocaleUpperCase(),
       dataUrl: await arrayBufferToDataUrl(exported),
       sourceBytes: entry.size,
       stats,
-      dimensions: [size.x, size.y, size.z],
-      center: [center.x, center.y, center.z],
+      dimensions: [finalSize.x, finalSize.y, finalSize.z],
+      bounds: {
+        min: box.isEmpty() ? [0, 0, 0] : [box.min.x, box.min.y, box.min.z],
+        max: box.isEmpty() ? [0, 0, 0] : [box.max.x, box.max.y, box.max.z],
+      },
+      center: [finalCenter.x, finalCenter.y, finalCenter.z],
+      unitScale: scale,
+      unitLabel: options.units && options.units !== "auto"
+        ? MODEL_UNIT_LABELS[options.units]
+        : format === "fbx" && typeof fbxUnitScaleFactor === "number"
+          ? `FBX ${fbxUnitScaleFactor} × 0,01 m`
+          : "Metros (1 unidade = 1 m)",
       animations: parsed.clips.map((clip) => clip.name || "Animação"),
       rootName: parsed.scene.name || entry.name.replace(/\.[^.]+$/, ""),
       scene: parsed.scene,

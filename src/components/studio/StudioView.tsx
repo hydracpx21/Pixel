@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import type { Project } from "../../data/projects";
 import { createDefaultProject } from "../../engine/pro/defaultProject";
 import { loadProjectData } from "../../engine/pro/persist";
@@ -22,7 +22,7 @@ import { ScriptsPanel, StudioDock, type DockTab } from "./StudioDock";
 import { SelectBox } from "./SelectBox";
 import { UIOverlayLayer } from "./UIOverlayLayer";
 import { UI_RESOURCES } from "../../engine/pro/uiResources";
-import { ModelImportDialog } from "./ModelImportDialog";
+const ModelImportDialog = lazy(() => import("./ModelImportDialog").then((module) => ({ default: module.ModelImportDialog })));
 import { ProjectSettingsDialog } from "./ProjectSettingsDialog";
 import type { TransformPatch } from "./TransformFields";
 import { TouchModeButton } from "../TouchModeButton";
@@ -788,6 +788,7 @@ export function StudioView({ project, onExit, onNewProject, onThumbnail }: Studi
         { label: "Adicionar Câmera 2D", action: () => engine()?.addCamera2D() },
         { label: "Adicionar Luz Direcional", action: () => addFromPanel("light") },
         { label: "Adicionar Câmera", action: () => addFromPanel("camera") },
+        { label: "Adicionar Jogador", action: () => { engine()?.addPlayer(); refresh(); } },
         { label: "Adicionar Partículas", action: () => addFromPanel("particles") },
         { label: "Adicionar Áudio", action: () => addFromPanel("audio") },
         ...(workspace === "2d" ? [{ label: "Adicionar Sprite", action: () => addFromPanel("sprite") }] : []),
@@ -1154,6 +1155,7 @@ export function StudioView({ project, onExit, onNewProject, onThumbnail }: Studi
       ) : null}
 
       {modelFiles ? (
+        <Suspense fallback={null}>
         <ModelImportDialog
           files={modelFiles}
           onCancel={() => setModelFiles(null)}
@@ -1165,6 +1167,7 @@ export function StudioView({ project, onExit, onNewProject, onThumbnail }: Studi
             requestAnimationFrame(refresh);
           }}
         />
+        </Suspense>
       ) : null}
 
       {toast ? <div className="studio-toast" role="status"><IconBolt size={15} />{toast}</div> : null}

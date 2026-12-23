@@ -693,7 +693,7 @@ function NodeInspector({
             {(() => {
               const model = assets?.models.find((item) => item.id === mesh.modelAssetId);
               if (!model?.dimensions) return null;
-              return <div className="prop-row"><span>Dimensões</span><code className="prop-code">{model.dimensions.map((value) => value.toFixed(3)).join(" × ")}</code></div>;
+              return <><div className="prop-row"><span>Dimensões</span><code className="prop-code">{model.dimensions.map((value) => value.toFixed(2)).join(" × ")} m</code></div>{model.unitLabel ? <div className="prop-row"><span>Unidade</span><code className="prop-code">{model.unitLabel}</code></div> : null}</>;
             })()}
           </> : null}
           <SelectRow label="Material" value={mesh.materialId ?? ""} options={[{ value: "", label: "Padrão" }, ...materials.map((material) => ({ value: material.id, label: material.name, color: material.color, hint: material.kind.toUpperCase() }))]} onChange={(value) => update((current, id) => current.setNodeMaterial(id, value || null))} />
@@ -984,7 +984,7 @@ function AssetInspector({ selection, engine, locked, lastNodeId, onRefresh }: { 
         <Section title="Modelo">
           <div className="prop-row"><span>Arquivo</span><code className="prop-code">{model.fileName}</code></div>
           <div className="prop-row"><span>Formato</span><code className="prop-code">{model.format ?? "—"}</code></div>
-          {model.dimensions ? <div className="prop-row"><span>Dimensões</span><code className="prop-code">{model.dimensions.map((value) => value.toFixed(3)).join(" × ")}</code></div> : null}
+          {model.dimensions ? <div className="prop-row"><span>Dimensões</span><code className="prop-code">{model.dimensions.map((value) => value.toFixed(2)).join(" × ")} m</code></div> : null}
           {stats ? <>
             <div className="prop-row"><span>Nós</span><code className="prop-code">{stats.nodes}</code></div>
             <div className="prop-row"><span>Malhas</span><code className="prop-code">{stats.meshes}</code></div>

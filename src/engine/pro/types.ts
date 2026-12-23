@@ -272,6 +272,52 @@ export interface AnimationClip {
   tracks: AnimTrack[];
 }
 
+export type AnimationTreeParameterType = "bool" | "float" | "trigger";
+export type AnimationTreeConditionType = "auto" | "bool" | "float" | "trigger";
+export type AnimationTreeCompare = "==" | "!=" | ">" | ">=" | "<" | "<=";
+
+export interface AnimationTreeParameter {
+  id: string;
+  name: string;
+  type: AnimationTreeParameterType;
+  value: number | boolean;
+}
+
+export interface AnimationTreeState {
+  id: string;
+  name: string;
+  clipId: string;
+  position: [number, number];
+  speed: number;
+}
+
+export interface AnimationTreeTransition {
+  id: string;
+  from: string;
+  to: string;
+  duration: number;
+  condition: AnimationTreeConditionType;
+  parameterId: string | null;
+  compare: AnimationTreeCompare;
+  value: number | boolean;
+}
+
+export interface AnimationTree {
+  enabled: boolean;
+  startStateId: string | null;
+  states: AnimationTreeState[];
+  transitions: AnimationTreeTransition[];
+  parameters: AnimationTreeParameter[];
+}
+
+export const DEFAULT_ANIMATION_TREE: AnimationTree = {
+  enabled: true,
+  startStateId: null,
+  states: [],
+  transitions: [],
+  parameters: [],
+};
+
 export interface TextureAsset {
   id: string;
   name: string;
@@ -385,6 +431,9 @@ export interface ModelAsset {
   stats?: ModelAssetStats;
   animations?: string[];
   scripts?: string[];
+  unitScale?: number;
+  unitLabel?: string;
+  bounds?: { min: [number, number, number]; max: [number, number, number] };
 }
 
 export interface ScriptAsset {
@@ -523,6 +572,7 @@ export interface SceneData {
   transition?: SceneTransition;
   nodes: NodeData[];
   clips: AnimationClip[];
+  animationTree?: AnimationTree;
   poses?: PosePreset[];
   settings: SceneSettings;
 }

@@ -222,6 +222,6 @@ export function createDefaultProject(): ProjectData {
       folders: [],
     },
     plugins: [],
-    render: { toneMapping: "aces", exposure: 1, shadowType: "pcf", pixelRatio: 1 },
+    render: { toneMapping: "aces", exposure: 1, shadowType: "pcf", pixelRatio: 1.5 },
   };
 }

@@ -13,6 +13,12 @@ import "./next/panels.css";
 const root = document.getElementById("root")!;
 root.dataset.platform = PIXEL_PLATFORM;
 
+if (import.meta.env.PROD && "serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    void navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => undefined);
+  });
+}
+
 createRoot(root).render(
   <StrictMode>
     <App />

@@ -25,6 +25,7 @@ import {
 } from "../components/icons";
 import { PROJECT_TEMPLATES, type ProjectTemplate, type TemplateId } from "./templates";
 import { getCollabProfile } from "../engine/collab";
+import { UpdatePublisher } from "./UpdatePublisher";
 
 type View = "projects" | "templates" | "about";
 
@@ -299,6 +300,7 @@ export function ProjectManager({ projects, onCreate, onOpen, onDuplicate, onDele
               <div className="re-about__meta">
                 <span>WebGL 2</span><span>Three.js r187</span><span>React 19</span><span>cannon-es · planck</span>
               </div>
+              <UpdatePublisher />
             </section>
           ) : null}
         </div>
