@@ -1,0 +1,271 @@
+.re-mcp {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.re-mcp__intro {
+  display: flex;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: rgba(76, 201, 240, 0.06);
+  border: 1px solid rgba(76, 201, 240, 0.22);
+  color: #9fd8ea;
+}
+
+.re-mcp__intro p {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.re-mcp__intro code,
+.re-mcp__hint code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.3);
+  font-size: 10.5px;
+}
+
+.re-mcp__error {
+  padding: 8px 10px;
+  border-radius: 7px;
+  border: 1px solid rgba(248, 113, 113, 0.4);
+  background: rgba(248, 113, 113, 0.1);
+  color: #fecaca;
+  font-size: 11px;
+}
+
+.re-mcp__output {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: #090d13;
+  border: 1px solid rgba(74, 222, 128, 0.25);
+  color: #a7f3d0;
+  font-size: 10.5px;
+  white-space: pre-wrap;
+  max-height: 90px;
+  overflow-y: auto;
+}
+
+.re-mcp__layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(220px, 1fr);
+  gap: 12px;
+}
+
+.re-mcp__list,
+.re-mcp__form {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.re-mcp__list > header,
+.re-mcp__form > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: #7f91a7;
+}
+
+.re-mcp__list > header button {
+  border: 0;
+  background: transparent;
+  color: #93a4bb;
+  cursor: pointer;
+}
+
+.re-mcp__empty {
+  margin: 0;
+  padding: 10px;
+  font-size: 10.5px;
+  color: #6f8299;
+  text-align: center;
+  border: 1px dashed rgba(255, 255, 255, 0.1);
+  border-radius: 8px;
+}
+
+.re-mcp__server {
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 9px;
+  background: #0b1018;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.re-mcp__server.is-on {
+  border-color: rgba(74, 222, 128, 0.3);
+}
+
+.re-mcp__server > header {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.re-mcp__server > header div {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.re-mcp__server strong {
+  font-size: 12px;
+}
+
+.re-mcp__server span {
+  font-size: 9.5px;
+  color: #7d90a7;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.re-mcp__server > header i {
+  margin-left: auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #4b5563;
+  flex: none;
+  margin-top: 4px;
+}
+
+.re-mcp__server > header i.is-on {
+  background: #4ade80;
+  box-shadow: 0 0 0 3px rgba(74, 222, 128, 0.15);
+}
+
+.re-mcp__server-error {
+  margin: 0;
+  font-size: 10px;
+  color: #fca5a5;
+}
+
+.re-mcp__actions {
+  display: flex;
+  gap: 5px;
+}
+
+.re-mcp__actions button {
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: #141b25;
+  color: #cfdcec;
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.re-mcp__actions button.is-danger {
+  color: #fca5a5;
+  border-color: rgba(248, 113, 113, 0.3);
+}
+
+.re-mcp__tools {
+  list-style: none;
+  margin: 0;
+  padding: 6px 0 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.re-mcp__tools li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.re-mcp__tools li div {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.re-mcp__tools strong {
+  font-family: ui-monospace, monospace;
+  font-size: 10.5px;
+  color: #9fd8ea;
+}
+
+.re-mcp__tools span {
+  font-size: 9.5px;
+  color: #71839a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 330px;
+}
+
+.re-mcp__tools button {
+  margin-left: auto;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: #141b25;
+  color: #93a4bb;
+  border-radius: 5px;
+  padding: 3px 6px;
+  cursor: pointer;
+}
+
+.re-mcp__tools button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.re-mcp__form {
+  padding: 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: #0b1018;
+  align-self: start;
+}
+
+.re-mcp__form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 10px;
+  color: #8fa0b6;
+}
+
+.re-mcp__form input,
+.re-mcp__form select {
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: #070b11;
+  color: #e6eef8;
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 11.5px;
+  outline: none;
+}
+
+.re-mcp__form input:focus,
+.re-mcp__form select:focus {
+  border-color: rgba(76, 201, 240, 0.5);
+}
+
+.re-mcp__hint {
+  margin: 0;
+  font-size: 9.5px;
+  line-height: 1.6;
+  color: #6f8299;
+}
+
+@media (max-width: 760px) {
+  .re-mcp__layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

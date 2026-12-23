@@ -4458,7 +4458,7 @@ body.is-resizing-panels .studio-dock__resizer {
   text-transform: uppercase;
 }
 
-/* ---------- Scene manager and plugins (Real Engine additions) ---------- */
+/* ---------- Scene manager and plugins (Pixel Engine additions) ---------- */
 
 .scene-manager,
 .plugins-panel {

@@ -7,10 +7,20 @@ import { modelAutoScale, prepareModelFiles, type PreparedModel } from "./modelIm
 import { InfiniteGrid } from "./infiniteGrid";
 import { normalizeAtmosphere, SkyAtmosphere } from "./skySystem";
 import { PhysicsSystem } from "./PhysicsSystem";
+import { PlayerController, type PlayerInputState } from "./playerController";
 import { generateTexture, type GeneratorKind } from "./textures";
 import { createUIComponent, UI_RESOURCES } from "./uiResources";
 import { createEmptyScene } from "./defaultProject";
-import { downloadProject, readFileAsText, readProjectFile, saveProjectData } from "./persist";
+import {
+  downloadProject,
+  listSnapshots as listProjectSnapshots,
+  loadSnapshot,
+  readFileAsText,
+  readProjectFile,
+  saveProjectData,
+  saveSnapshot,
+  type SnapshotMeta,
+} from "./persist";
 import {
   clone,
   DEFAULT_BODY,
@@ -18,6 +28,7 @@ import {
   DEFAULT_LIGHT,
   DEFAULT_MATERIAL,
   DEFAULT_PARTICLES,
+  DEFAULT_PLAYER,
   DEFAULT_SCENE_TRANSITION,
   DEFAULT_SHADER_FRAGMENT,
   DEFAULT_SHADER_VERTEX,
@@ -48,6 +59,7 @@ import {
   type NodeType,
   type ParticleComponent,
   type PhysicsInfo,
+  type PlayerComponent,
   type PluginCommandInfo,
   type PluginRecord,
   type PluginView,
@@ -191,6 +203,7 @@ export class GameEngine {
   private records = new Map<string, NodeRecord>();
   private sceneAmbient: THREE.AmbientLight | null = null;
   private grid3D: InfiniteGrid;
+  private referencePlane: THREE.Mesh | null = null;
   private grid2D: THREE.LineSegments;
   private gridViewport = new THREE.Vector2();
   private audioListener: THREE.AudioListener;
@@ -220,6 +233,10 @@ export class GameEngine {
   private paused = false;
   private playTime = 0;
   private physics: PhysicsSystem | null = null;
+  private player: PlayerController | null = null;
+  private playerNodeId: string | null = null;
+  private lookDragging = false;
+  private lookLast = { x: 0, y: 0 };
   private scriptInstances: ScriptInstance[] = [];
   private inputs = new Set<string>();
   private pressed = new Set<string>();
@@ -253,6 +270,7 @@ export class GameEngine {
   private logs: LogEntry[] = [];
   private logId = 1;
   private saveTimer: number | undefined;
+  private lastSnapshotAt = 0;
   private disposed = false;
   private pointerDown = { x: 0, y: 0 };
   private raycaster = new THREE.Raycaster();
@@ -284,6 +302,18 @@ export class GameEngine {
     this.renderer.shadowMap.enabled = true;
     this.renderer.setPixelRatio(project.render.pixelRatio);
     this.applyRenderSettings(project.render);
+    try {
+      const gl = this.renderer.getContext();
+      const debug = gl.getExtension("WEBGL_debug_renderer_info");
+      const info = {
+        renderer: String(gl.getParameter(debug ? debug.UNMASKED_RENDERER_WEBGL : gl.RENDERER)),
+        vendor: String(gl.getParameter(debug ? debug.UNMASKED_VENDOR_WEBGL : gl.VENDOR)),
+        version: String(gl.getParameter(gl.VERSION)),
+      };
+      requestAnimationFrame(() => this.callbacks.onRenderer?.(info));
+    } catch {
+      /* renderer info unavailable */
+    }
 
     this.editor3D = new THREE.PerspectiveCamera(48, 1, 0.05, 30000);
     this.editor3D.position.set(5.5, 9, 30);
@@ -330,6 +360,19 @@ export class GameEngine {
 
     this.grid3D = new InfiniteGrid();
     this.scene3D.add(this.grid3D.mesh);
+
+    const reference = new THREE.Mesh(
+      new THREE.PlaneGeometry(240, 240),
+      new THREE.MeshStandardMaterial({ color: 0x3b414b, roughness: 1, metalness: 0, transparent: true, opacity: 0.5, depthWrite: false }),
+    );
+    reference.rotation.x = -Math.PI / 2;
+    reference.position.y = -0.02;
+    reference.name = "PlanoDeReferencia";
+    reference.userData.editorHelper = true;
+    reference.renderOrder = -1;
+    reference.visible = false;
+    this.scene3D.add(reference);
+    this.referencePlane = reference;
 
     this.grid2D = this.create2DGrid(24, 24);
     this.grid2D.position.z = -25;
@@ -565,6 +608,7 @@ export class GameEngine {
 
     this.grid3D.mesh.visible = settings.gridVisible && this.getWorkspace() === "3d";
     this.grid2D.visible = settings.gridVisible && this.getWorkspace() === "2d";
+    this.syncReferencePlane();
     this.grid2D.parent?.remove(this.grid2D);
     this.scene.add(this.grid2D);
     this.scene.add(this.audioListener);
@@ -1171,6 +1215,7 @@ export class GameEngine {
         this.playTime += delta;
         this.updateAnimations();
         this.updateModelAnimations(delta);
+        this.updatePlayerController(delta);
         this.updateScripts(delta);
         this.physics?.step(delta);
         this.updateParticles(delta);
@@ -1226,10 +1271,67 @@ export class GameEngine {
     this.raf = requestAnimationFrame(loop);
   }
 
+  private syncReferencePlane(): void {
+    if (!this.referencePlane) return;
+    const visible = !this.playing && this.getWorkspace() === "3d";
+    this.referencePlane.visible = visible;
+  }
+
   private renderCamera(): THREE.Camera {
+    if (this.playing && this.player) return this.player.camera;
     const active = this.getActiveCameraObject();
     if (active && (this.playing || this.activeScene.settings.cameraPreview)) return active;
     return this.editorCamera;
+  }
+
+  private updatePlayerController(delta: number): void {
+    if (!this.player) return;
+    const down = this.inputs.has("KeyS") || this.inputs.has("ArrowDown");
+    const up = this.inputs.has("KeyW") || this.inputs.has("ArrowUp");
+    const left = this.inputs.has("KeyA") || this.inputs.has("ArrowLeft");
+    const right = this.inputs.has("KeyD") || this.inputs.has("ArrowRight");
+    const input: PlayerInputState = {
+      forward: (up ? 1 : 0) - (down ? 1 : 0),
+      strafe: (right ? 1 : 0) - (left ? 1 : 0),
+      sprint: this.inputs.has("ShiftLeft") || this.inputs.has("ShiftRight"),
+      jump: this.pressed.has("Space"),
+    };
+    this.player.update(delta, input);
+  }
+
+  private startPlayer(): void {
+    this.player = null;
+    this.playerNodeId = null;
+    if (this.getWorkspace() !== "3d") return;
+    const data = this.activeScene.nodes.find((node) => node.player?.enabled && node.type !== "root");
+    if (!data?.player) return;
+    const record = this.records.get(data.id);
+    if (!record) return;
+    const playerObject = record.object;
+    this.player = new PlayerController(
+      { ...DEFAULT_PLAYER, ...data.player },
+      playerObject,
+      () => this.playerColliders(playerObject),
+    );
+    this.player.resize(this.editor3D.aspect);
+    this.playerNodeId = data.id;
+    this.log(`Jogador ativo: ${data.name} · câmera em ${data.player.cameraMode === "first" ? "1ª" : "3ª"} pessoa`, "info");
+  }
+
+  private playerColliders(playerObject: THREE.Object3D): THREE.Object3D[] {
+    const colliders: THREE.Object3D[] = [];
+    this.records.forEach((record) => {
+      const type = record.data.type;
+      if (type !== "mesh" && type !== "sprite") return;
+      if (!record.data.visible) return;
+      let cursor: THREE.Object3D | null = record.object;
+      while (cursor) {
+        if (cursor === playerObject) return;
+        cursor = cursor.parent;
+      }
+      colliders.push(record.object);
+    });
+    return colliders;
   }
 
   private updateModelAnimations(delta: number): void {
@@ -1393,6 +1495,7 @@ export class GameEngine {
     this.renderer.getDrawingBufferSize(this.gridViewport);
     const cell = settings.gridSize / Math.max(1, settings.gridDivisions);
     this.grid3D.update(camera, this.gridViewport, cell, visible);
+    this.syncReferencePlane();
     this.grid2D.visible = !this.playing && settings.gridVisible && this.getWorkspace() === "2d";
   }
 
@@ -1504,6 +1607,7 @@ export class GameEngine {
     const aspect = width / height;
     this.editor3D.aspect = aspect;
     this.editor3D.updateProjectionMatrix();
+    this.player?.resize(aspect);
     const half = 7.5;
     this.editor2D.left = -half * aspect;
     this.editor2D.right = half * aspect;
@@ -1930,6 +2034,11 @@ export class GameEngine {
   private bindPointerEvents(): void {
     this.canvas.addEventListener("pointerdown", (event) => {
       this.pointerDown = { x: event.clientX, y: event.clientY };
+      if (this.playing && this.player && event.button === 0) {
+        this.lookDragging = true;
+        this.lookLast = { x: event.clientX, y: event.clientY };
+        this.canvas.setPointerCapture?.(event.pointerId);
+      }
       if (this.terrainBrush && event.button === 0 && !this.playing) {
         this.terrainStrokeActive = false;
         this.sculptTerrainAt(event.clientX, event.clientY);
@@ -1938,6 +2047,10 @@ export class GameEngine {
       if (this.weightPaint && event.button === 0 && !this.playing) this.paintWeightsAt(event.clientX, event.clientY);
     });
     this.canvas.addEventListener("pointermove", (event) => {
+      if (this.playing && this.player && this.lookDragging) {
+        this.player.applyLook(event.clientX - this.lookLast.x, event.clientY - this.lookLast.y);
+        this.lookLast = { x: event.clientX, y: event.clientY };
+      }
       if (this.terrainBrush && !this.playing) {
         if (event.buttons & 1) this.sculptTerrainAt(event.clientX, event.clientY);
         else this.hoverTerrain(event.clientX, event.clientY);
@@ -1945,6 +2058,7 @@ export class GameEngine {
       if (this.weightPaint && (event.buttons & 1) && !this.playing) this.paintWeightsAt(event.clientX, event.clientY);
     });
     this.canvas.addEventListener("pointerup", (event) => {
+      this.lookDragging = false;
       if (this.terrainBrush) {
         this.terrainStrokeActive = false;
         if (event.button === 0) return;
@@ -2873,6 +2987,7 @@ export class GameEngine {
     this.buildPhysics();
     this.startScripts();
     this.startAudio();
+    this.startPlayer();
     const activeCamera = this.getActiveCameraNode();
     if (!activeCamera) this.log("Nenhuma câmera ativa: a câmera do editor será usada", "warn");
     this.log(`Executando ${this.activeScene.name}`, "info");
@@ -2898,6 +3013,9 @@ export class GameEngine {
     this.paused = false;
     this.inputs.clear();
     this.pressed.clear();
+    this.lookDragging = false;
+    this.player = null;
+    this.playerNodeId = null;
     this.stopAudio();
     this.physics?.dispose();
     this.physics = null;
@@ -2908,6 +3026,19 @@ export class GameEngine {
     this.callbacks.onPlay?.(false);
     this.callbacks.onPhysics?.(this.getPhysicsInfo());
     this.log("Execução parada", "info");
+  }
+
+  setVirtualInput(code: string, pressed: boolean): void {
+    if (pressed) {
+      this.inputs.add(code);
+      this.pressed.add(code);
+    } else {
+      this.inputs.delete(code);
+    }
+  }
+
+  lookBy(deltaX: number, deltaY: number): void {
+    this.player?.applyLook(deltaX, deltaY);
   }
 
   isPlaying(): boolean {
@@ -3225,6 +3356,7 @@ export class GameEngine {
     }
     this.grid3D.mesh.visible = settings.gridVisible && this.getWorkspace() === "3d";
     this.grid2D.visible = settings.gridVisible && this.getWorkspace() === "2d";
+    this.syncReferencePlane();
     this.rebuild2DGrid(settings.gridSize, settings.gridDivisions);
     if (this.physics) {
       this.physics.setGravity(settings.gravity);
@@ -4072,6 +4204,53 @@ export class GameEngine {
     cursor.scale.setScalar(radius);
     cursor.visible = true;
     return true;
+  }
+
+  updatePlayer(id: string, patch: Partial<PlayerComponent>): void {
+    const data = this.activeScene.nodes.find((node) => node.id === id);
+    if (!data) return;
+    this.beginEdit();
+    data.player = { ...DEFAULT_PLAYER, ...data.player, ...patch };
+    if (this.playing && this.player && this.playerNodeId === id) this.player.setConfig(data.player ?? DEFAULT_PLAYER);
+    this.callbacks.onSelection?.(this.getSelection());
+    this.queueSave();
+  }
+
+  addPlayer(): string {
+    if (this.getWorkspace() !== "3d") {
+      this.log("O jogador está disponível apenas em cenas 3D", "warn");
+      return "";
+    }
+    this.pushHistory();
+    const group = this.createBaseNode("group", "Jogador");
+    group.transform.position = [0, 0, 0];
+    group.player = { ...DEFAULT_PLAYER };
+    this.activeScene.nodes.push(group);
+    const parent = this.activeScene.nodes.find((node) => node.id === group.parentId);
+    parent?.children.push(group.id);
+    const body = this.createBaseNode("mesh", "Corpo");
+    body.parentId = group.id;
+    body.transform.position = [0, 1, 0];
+    body.mesh = {
+      primitive: "capsule",
+      materialId: this.firstMaterial(),
+      modelAssetId: null,
+      castShadow: true,
+      receiveShadow: true,
+    };
+    this.activeScene.nodes.push(body);
+    group.children.push(body.id);
+    this.buildScene();
+    this.selectedNodeId = group.id;
+    this.selectNode(group.id);
+    this.callbacks.onTree?.(this.getTree());
+    this.log("Jogador criado · clique em Executar e use WASD", "info");
+    this.queueSave();
+    return group.id;
+  }
+
+  getPlayerNodeId(): string | null {
+    return this.playerNodeId;
   }
 
   updateBody(id: string, patch: Partial<BodyComponent>): void {
@@ -5620,14 +5799,72 @@ export class GameEngine {
 
   // -------------------------------------------------------------------- save
 
-  async save(showLog = true): Promise<void> {
+  async save(showLog = true, notifyChange = true): Promise<void> {
     this.project.activeSceneId = this.activeSceneId;
-    await saveProjectData(clone(this.project), this.storageKey);
-    if (showLog) this.log("Projeto salvo", "info");
+    this.callbacks.onSaveState?.({ status: "saving" });
+    try {
+      const snapshot = clone(this.project);
+      await saveProjectData(snapshot, this.storageKey);
+      if (showLog || Date.now() - this.lastSnapshotAt > 60_000) {
+        await saveSnapshot(snapshot, this.storageKey);
+        this.lastSnapshotAt = Date.now();
+      }
+      this.callbacks.onSaveState?.({ status: "saved", at: Date.now() });
+      if (notifyChange) this.callbacks.onProjectChange?.(snapshot);
+      if (showLog) this.log("Projeto salvo", "info");
+    } catch (error) {
+      const message = (error as Error).message;
+      this.callbacks.onSaveState?.({ status: "error", error: message });
+      this.log(`Falha ao salvar: ${message}`, "error");
+    }
+  }
+
+  async listSnapshots(): Promise<SnapshotMeta[]> {
+    return listProjectSnapshots(this.storageKey);
+  }
+
+  async restoreSnapshot(snapshotId: string): Promise<boolean> {
+    const data = await loadSnapshot(this.storageKey, snapshotId);
+    if (!data) return false;
+    this.applyProjectData(data, { save: true, log: "Alterações recuperadas do histórico" });
+    return true;
+  }
+
+  applyProjectData(
+    data: ProjectData,
+    options: { save?: boolean; log?: string; notifyChange?: boolean; preserveSelection?: boolean } = {},
+  ): void {
+    const previousSelection = options.preserveSelection ? this.selectedNodeId : null;
+    for (const id of Array.from(this.pluginRuntimes.keys())) this.deactivatePlugin(id, false);
+    this.pluginRuntimes.clear();
+    this.project = data;
+    this.normalizeProject();
+    this.activeSceneId = data.activeSceneId;
+    this.selectedNodeId = null;
+    this.selectedAsset = null;
+    this.history = [];
+    this.redoStack = [];
+    this.textureCache.forEach((entry) => entry.texture.dispose());
+    this.textureCache.clear();
+    this.setActiveScene(data.activeSceneId, true);
+    this.activateEnabledPlugins();
+    this.callbacks.onTree?.(this.getTree());
+    this.callbacks.onAssets?.(this.getAssets());
+    this.callbacks.onClips?.(this.getClips());
+    this.callbacks.onSceneSettings?.(this.getSceneSettings());
+    this.callbacks.onRenderSettings?.(this.getRenderSettings());
+    this.callbacks.onSelection?.(null);
+    if (previousSelection && this.activeScene.nodes.some((node) => node.id === previousSelection)) {
+      this.selectNode(previousSelection);
+    }
+    this.callbacks.onPhysics?.(this.getPhysicsInfo());
+    if (options.log) this.log(options.log, "info");
+    if (options.save) void this.save(false, options.notifyChange !== false);
   }
 
   private queueSave(): void {
     if (this.saveTimer) window.clearTimeout(this.saveTimer);
+    this.callbacks.onSaveState?.({ status: "idle" });
     this.saveTimer = window.setTimeout(() => {
       void this.save(false);
     }, 700);
@@ -5645,28 +5882,7 @@ export class GameEngine {
   async importProject(file: File): Promise<void> {
     try {
       const data = await readProjectFile(file);
-      for (const id of Array.from(this.pluginRuntimes.keys())) this.deactivatePlugin(id, false);
-      this.pluginRuntimes.clear();
-      this.project = data;
-      this.normalizeProject();
-      this.activeSceneId = data.activeSceneId;
-      this.selectedNodeId = null;
-      this.selectedAsset = null;
-      this.history = [];
-      this.redoStack = [];
-      this.textureCache.forEach((entry) => entry.texture.dispose());
-      this.textureCache.clear();
-      this.setActiveScene(data.activeSceneId, true);
-      this.activateEnabledPlugins();
-      this.callbacks.onTree?.(this.getTree());
-      this.callbacks.onAssets?.(this.getAssets());
-      this.callbacks.onClips?.(this.getClips());
-      this.callbacks.onSceneSettings?.(this.getSceneSettings());
-      this.callbacks.onRenderSettings?.(this.getRenderSettings());
-      this.callbacks.onSelection?.(null);
-      this.callbacks.onPhysics?.(this.getPhysicsInfo());
-      this.log("Projeto importado", "info");
-      await this.save(false);
+      this.applyProjectData(data, { save: true, log: "Projeto importado" });
     } catch (error) {
       this.log(`Falha ao importar projeto: ${(error as Error).message}`, "error");
     }

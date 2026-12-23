@@ -828,7 +828,7 @@ export function StudioView({ project, onExit, onNewProject, onThumbnail }: Studi
       items: [
         { label: "Atalhos do editor", action: () => setDialog("shortcuts") },
         { label: "Documentação da API", action: () => setDialog("docs") },
-        { label: "Sobre o Real Engine", action: () => setDialog("about") },
+        { label: "Sobre o Pixel Engine", action: () => setDialog("about") },
         "sep",
         { label: "Repositório no GitHub", action: () => window.open("https://github.com/hydracpx21/Pixel", "_blank", "noopener,noreferrer") },
         { label: "Reportar problema", action: () => window.open("https://github.com/hydracpx21/Pixel/issues", "_blank", "noopener,noreferrer") },
@@ -1117,7 +1117,7 @@ export function StudioView({ project, onExit, onNewProject, onThumbnail }: Studi
         <div className="studio-dialog-scrim" onClick={() => setDialog(null)}>
           <div className={`studio-dialog${dialog === "settings" ? " studio-dialog--settings" : dialog === "scenes" ? " studio-dialog--wide" : ""}`} onClick={(event) => event.stopPropagation()}>
             <header>
-              <h2>{dialog === "shortcuts" ? "Atalhos do Studio" : dialog === "about" ? "Sobre o Real Engine" : dialog === "scenes" ? "Gerenciar Cenas" : dialog === "docs" ? "Documentação da API" : "Configurações do Projeto"}</h2>
+              <h2>{dialog === "shortcuts" ? "Atalhos do Studio" : dialog === "about" ? "Sobre o Pixel Engine" : dialog === "scenes" ? "Gerenciar Cenas" : dialog === "docs" ? "Documentação da API" : "Configurações do Projeto"}</h2>
               <button type="button" className="panel-close" onClick={() => setDialog(null)} aria-label="Fechar"><IconClose size={15} /></button>
             </header>
             {dialog === "shortcuts" ? (
@@ -1138,7 +1138,7 @@ export function StudioView({ project, onExit, onNewProject, onThumbnail }: Studi
               </div>
             ) : dialog === "about" ? (
               <div className="about-studio">
-                <h3>Real Engine</h3>
+                <h3>Pixel Engine</h3>
                 <p>Engine 2D e 3D com cenas reais, grafo de nós, PBR/Toon/Unlit/Shader, texturas, luzes e sombras, física cannon-es/planck, animação por keyframes, câmeras, scripts e biblioteca única de recursos.</p>
                 <div className="about-studio__meta"><span>Versão 1.0.0</span><span>{rendererName}</span><span>Three.js r187</span></div>
               </div>

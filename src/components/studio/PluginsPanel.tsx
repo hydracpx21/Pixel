@@ -34,7 +34,7 @@ export function PluginsPanel({ engine, onRefresh, onNotify }: PluginsPanelProps)
   const [editorSource, setEditorSource] = useState("");
   const [name, setName] = useState("Meu Plugin");
   const [version, setVersion] = useState("1.0.0");
-  const [author, setAuthor] = useState("Equipe Real Engine");
+  const [author, setAuthor] = useState("Equipe Pixel Engine");
   const [description, setDescription] = useState("");
   const [source, setSource] = useState(STARTER_SOURCE);
   const fileRef = useRef<HTMLInputElement>(null);

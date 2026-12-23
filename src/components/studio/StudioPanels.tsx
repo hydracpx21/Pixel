@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import type { GameEngine } from "../../engine/pro/GameEngine";
 import {
   DEFAULT_BODY,
+  DEFAULT_PLAYER,
   DEFAULT_TERRAIN,
   type MaterialAsset,
   type ModelAsset,
@@ -592,6 +593,7 @@ function NodeInspector({
   }
   const { mesh, sprite, light, camera, particles, audio, ui } = node;
   const body = node.body ?? DEFAULT_BODY;
+  const player = node.player ?? DEFAULT_PLAYER;
   const materials = assets?.materials ?? [];
   const scripts = assets?.scripts ?? [];
   const audioAssets = assets?.audio ?? [];
@@ -601,6 +603,30 @@ function NodeInspector({
   return (
     <>
       {show("Transformação") ? <Section title="Transformação"><TransformFields selection={selection} disabled={locked} onChange={onTransform} /></Section> : null}
+      {show("Jogador") && (node.player || node.type === "group" || node.type === "mesh") ? (
+        <Section title="Jogador" defaultOpen={Boolean(node.player)}>
+          <ToggleRow label="Controlar no play" value={Boolean(node.player?.enabled)} onChange={(value) => update((current, id) => current.updatePlayer(id, { enabled: value }))} />
+          {node.player ? <>
+            <SelectRow label="Câmera" value={player.cameraMode} options={[{ value: "third", label: "3ª pessoa" }, { value: "first", label: "1ª pessoa" }]} onChange={(value) => update((current, id) => current.updatePlayer(id, { cameraMode: value as typeof player.cameraMode }))} />
+            <NumberRow label="Velocidade" value={player.speed} min={0.5} max={30} step={0.1} slider onChange={(value) => update((current, id) => current.updatePlayer(id, { speed: value }))} />
+            <NumberRow label="Multiplicador de corrida" value={player.sprintMultiplier} min={1} max={4} step={0.05} slider onChange={(value) => update((current, id) => current.updatePlayer(id, { sprintMultiplier: value }))} />
+            <NumberRow label="Impulso do pulo" value={player.jumpVelocity} min={0} max={30} step={0.1} slider onChange={(value) => update((current, id) => current.updatePlayer(id, { jumpVelocity: value }))} />
+            <NumberRow label="Gravidade" value={player.gravity} min={0} max={80} step={0.5} slider onChange={(value) => update((current, id) => current.updatePlayer(id, { gravity: value }))} />
+            {player.cameraMode === "first" ? (
+              <NumberRow label="Altura dos olhos" value={player.eyeHeight} min={0.2} max={5} step={0.05} onChange={(value) => update((current, id) => current.updatePlayer(id, { eyeHeight: value }))} />
+            ) : <>
+              <NumberRow label="Distância da câmera" value={player.cameraDistance} min={1} max={30} step={0.1} slider onChange={(value) => update((current, id) => current.updatePlayer(id, { cameraDistance: value }))} />
+              <NumberRow label="Altura da câmera" value={player.cameraHeight} min={0.2} max={8} step={0.05} onChange={(value) => update((current, id) => current.updatePlayer(id, { cameraHeight: value }))} />
+            </>}
+            <NumberRow label="Campo de visão" value={player.cameraFov} min={30} max={110} step={1} slider onChange={(value) => update((current, id) => current.updatePlayer(id, { cameraFov: value }))} />
+            <NumberRow label="Sensibilidade do mouse" value={player.lookSensitivity} min={0.0005} max={0.01} step={0.0005} onChange={(value) => update((current, id) => current.updatePlayer(id, { lookSensitivity: value }))} />
+            <ToggleRow label="Girar para a direção do movimento" value={player.rotateToMove} onChange={(value) => update((current, id) => current.updatePlayer(id, { rotateToMove: value }))} />
+            <Action onClick={() => update((current, id) => current.updatePlayer(id, { ...DEFAULT_PLAYER }))}>Restaurar jogador padrão</Action>
+          </> : (
+            <Action onClick={() => update((current, id) => current.updatePlayer(id, { enabled: true }))}>Tornar este nó jogável</Action>
+          )}
+        </Section>
+      ) : null}
       {ui && show("UI 2D") ? (
         <Section title={`UI 2D · ${ui.kind}`}>
           <NumberRow label="Largura (px)" value={ui.width} min={1} max={1920} step={1} onChange={(value) => update((current, id) => current.updateUI(id, { width: Math.max(1, value) }))} />

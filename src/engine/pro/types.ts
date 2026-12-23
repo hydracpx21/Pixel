@@ -182,6 +182,21 @@ export interface AudioComponent {
   autoplay: boolean;
 }
 
+export interface PlayerComponent {
+  enabled: boolean;
+  speed: number;
+  sprintMultiplier: number;
+  jumpVelocity: number;
+  gravity: number;
+  eyeHeight: number;
+  cameraMode: "first" | "third";
+  cameraDistance: number;
+  cameraHeight: number;
+  cameraFov: number;
+  lookSensitivity: number;
+  rotateToMove: boolean;
+}
+
 export interface ParticleComponent {
   count: number;
   color: string;
@@ -217,6 +232,7 @@ export interface NodeData {
   body?: BodyComponent;
   audio?: AudioComponent;
   particles?: ParticleComponent;
+  player?: PlayerComponent;
   ui?: UIComponent;
   bonePose?: Record<string, BoneTransform>;
   scripts: ScriptRef[];
@@ -666,8 +682,25 @@ export interface ScriptApi {
   log: (message: string) => void;
 }
 
+export type SaveStatus = "idle" | "saving" | "saved" | "error";
+
+export interface SaveState {
+  status: SaveStatus;
+  at?: number;
+  error?: string;
+}
+
+export interface RendererInfo {
+  renderer: string;
+  vendor: string;
+  version: string;
+}
+
 export interface EngineCallbacks {
   onReady?: () => void;
+  onSaveState?: (state: SaveState) => void;
+  onProjectChange?: (project: ProjectData) => void;
+  onRenderer?: (info: RendererInfo) => void;
   onTree?: (tree: TreeNode[]) => void;
   onSelection?: (selection: EditorSelection | null) => void;
   onAssets?: (assets: AssetCollection) => void;
@@ -737,6 +770,21 @@ export const DEFAULT_BODY: BodyComponent = {
   angularDamping: 0.1,
   debug: true,
   offsetY: 0,
+};
+
+export const DEFAULT_PLAYER: PlayerComponent = {
+  enabled: true,
+  speed: 5.5,
+  sprintMultiplier: 1.7,
+  jumpVelocity: 8,
+  gravity: 22,
+  eyeHeight: 1.6,
+  cameraMode: "third",
+  cameraDistance: 6,
+  cameraHeight: 1.5,
+  cameraFov: 62,
+  lookSensitivity: 0.0026,
+  rotateToMove: true,
 };
 
 export const DEFAULT_TERRAIN: TerrainComponent = {

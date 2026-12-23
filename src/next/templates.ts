@@ -2,9 +2,12 @@ import { createDefaultProject } from "../engine/pro/defaultProject";
 import { createUIComponent } from "../engine/pro/uiResources";
 import {
   DEFAULT_BODY,
+  DEFAULT_MATERIAL,
+  DEFAULT_PLAYER,
   DEFAULT_TERRAIN,
   uid,
   type NodeData,
+  type PrimitiveKind,
   type ProjectData,
   type SceneData,
   type TerrainComponent,
@@ -13,7 +16,7 @@ import {
   type UIKind,
 } from "../engine/pro/types";
 
-export type TemplateId = "empty3d" | "terrain" | "physics" | "empty2d" | "hud";
+export type TemplateId = "empty3d" | "game3d" | "terrain" | "physics" | "empty2d" | "hud";
 
 export interface ProjectTemplate {
   id: TemplateId;
@@ -32,6 +35,14 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
     description: "Cena 3D limpa com câmera, luz solar, céu dinâmico e grade infinita.",
     workspace: "3d",
     features: ["Câmera principal", "Luz direcional", "Céu e atmosfera", "Grade infinita"],
+  },
+  {
+    id: "game3d",
+    name: "Jogo 3D",
+    tagline: "Ação em 3ª pessoa",
+    description: "Jogador jogável com WASD, pulo, corrida e câmera em 3ª pessoa, sobre chão, plataformas e caixas com física.",
+    workspace: "3d",
+    features: ["Jogador WASD", "Pulo e corrida", "Câmera em 3ª pessoa", "Plataformas e caixas"],
   },
   {
     id: "terrain",
@@ -111,13 +122,14 @@ const boxNode = (
   position: [number, number, number],
   scale: [number, number, number],
   dynamic: boolean,
+  materialId = "mat_default",
 ): NodeData =>
   addNode(
     scene,
     baseNode(name, rootId, {
       mesh: {
         primitive: "box",
-        materialId: "mat_default",
+        materialId,
         modelAssetId: null,
         castShadow: true,
         receiveShadow: true,
@@ -128,11 +140,57 @@ const boxNode = (
         type: dynamic ? "dynamic" : "static",
         shape: "box",
         mass: dynamic ? 1 : 0,
-        debug: true,
+        debug: false,
       },
       transform: { position, rotation: [0, 0, 0], scale },
     }),
   );
+
+const meshNode = (
+  scene: SceneData,
+  rootId: string,
+  name: string,
+  primitive: PrimitiveKind,
+  materialId: string,
+  position: [number, number, number],
+  scale: [number, number, number] = [1, 1, 1],
+  rotation: [number, number, number] = [0, 0, 0],
+): NodeData =>
+  addNode(
+    scene,
+    baseNode(name, rootId, {
+      mesh: { primitive, materialId, modelAssetId: null, castShadow: true, receiveShadow: true },
+      transform: { position, rotation, scale },
+    }),
+  );
+
+const playerNode = (scene: SceneData, rootId: string): NodeData => {
+  const group = addNode(
+    scene,
+    baseNode("Jogador", rootId, {
+      type: "group",
+      player: { ...DEFAULT_PLAYER },
+      transform: { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] },
+    }),
+  );
+  addNode(
+    scene,
+    baseNode("Corpo", group.id, {
+      type: "mesh",
+      mesh: { primitive: "capsule", materialId: "mat_player", modelAssetId: null, castShadow: true, receiveShadow: true },
+      transform: { position: [0, 1, 0], rotation: [0, 0, 0], scale: [1, 1, 1] },
+    }),
+  );
+  addNode(
+    scene,
+    baseNode("Olhos", group.id, {
+      type: "mesh",
+      mesh: { primitive: "box", materialId: "mat_visor", modelAssetId: null, castShadow: false, receiveShadow: false },
+      transform: { position: [0, 1.32, 0.44], rotation: [0, 0, 0], scale: [0.5, 0.16, 0.12] },
+    }),
+  );
+  return group;
+};
 
 const uiNode = (
   scene: SceneData,
@@ -159,7 +217,42 @@ export function buildTemplateProject(template: TemplateId, name: string): Projec
   const root3d = scene3d.nodes.find((node) => node.type === "root")?.id ?? scene3d.nodes[0].id;
   const root2d = scene2d.nodes.find((node) => node.type === "root")?.id ?? scene2d.nodes[0].id;
 
-  if (template === "terrain") {
+  if (template === "game3d") {
+    scene3d.name = "Jogo 3D";
+    scene3d.description = "Cena jogável em 3ª pessoa com jogador, plataformas e caixas.";
+    scene3d.settings.physicsEnabled = true;
+    scene3d.settings.physicsDebug = false;
+    scene3d.settings.gridVisible = true;
+    const rootNode = scene3d.nodes.find((node) => node.type === "root");
+    if (rootNode) rootNode.name = "Jogo 3D";
+
+    project.assets.materials.push(
+      { ...DEFAULT_MATERIAL, id: "mat_grass", name: "Grama", kind: "pbr", color: "#4f8a5b", roughness: 0.95 },
+      { ...DEFAULT_MATERIAL, id: "mat_player", name: "Jogador", kind: "toon", color: "#ff7a45", roughness: 0.6, toonSteps: 3, outlineColor: "#2a1a12", outlineWidth: 0.04 },
+      { ...DEFAULT_MATERIAL, id: "mat_visor", name: "Visor", kind: "unlit", color: "#11161f" },
+      { ...DEFAULT_MATERIAL, id: "mat_platform", name: "Plataforma", kind: "pbr", color: "#6d7f9c", roughness: 0.8 },
+      { ...DEFAULT_MATERIAL, id: "mat_crate", name: "Caixa", kind: "pbr", color: "#c98b4b", roughness: 0.7 },
+      { ...DEFAULT_MATERIAL, id: "mat_portal", name: "Portal", kind: "toon", color: "#39d3c3", emissive: "#39d3c3", emissiveIntensity: 0.9, toonSteps: 3 },
+    );
+
+    boxNode(scene3d, root3d, "Chão", [0, -0.5, 0], [80, 1, 80], false, "mat_grass");
+    boxNode(scene3d, root3d, "Plataforma Norte", [6, 0.6, -5], [6, 0.6, 6], false, "mat_platform");
+    boxNode(scene3d, root3d, "Plataforma Alta", [11, 1.6, -9], [5, 0.6, 5], false, "mat_platform");
+    boxNode(scene3d, root3d, "Plataforma Oeste", [-7, 1.1, 5], [6, 0.6, 6], false, "mat_platform");
+    boxNode(scene3d, root3d, "Caixa 1", [2, 2.2, 2.4], [1, 1, 1], true, "mat_crate");
+    boxNode(scene3d, root3d, "Caixa 2", [2.9, 2.2, 2.1], [1, 1, 1], true, "mat_crate");
+    boxNode(scene3d, root3d, "Caixa 3", [-2.2, 2.2, 4], [1, 1, 1], true, "mat_crate");
+    meshNode(scene3d, root3d, "Portal", "torus", "mat_portal", [0, 5.5, -12], [2.4, 2.4, 2.4], [Math.PI / 2, 0, 0]);
+    playerNode(scene3d, root3d);
+
+    const camera = scene3d.nodes.find((node) => node.type === "camera");
+    if (camera) {
+      camera.transform.position = [14, 9, 18];
+      camera.transform.rotation = [-14, 20, 0];
+    }
+    project.activeSceneId = scene3d.id;
+    project.mainSceneId = scene3d.id;
+  } else if (template === "terrain") {
     terrainNode(scene3d, root3d);
     const camera = scene3d.nodes.find((node) => node.type === "camera");
     if (camera) {
@@ -196,7 +289,7 @@ export function buildTemplateProject(template: TemplateId, name: string): Projec
       opacity: 0.94,
     });
     uiNode(scene2d, root2d, "text", "Título", [-140, 54, 1], {
-      text: "REAL ENGINE",
+      text: "PIXEL ENGINE",
       fontSize: 30,
       fontWeight: 700,
       color: "#ffb37a",

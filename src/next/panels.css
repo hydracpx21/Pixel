@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Real Engine 2 — Studio panels
+   Pixel Engine 2 — Studio panels
    New skin for hierarchy, inspector, explorer, dock, animation, shader,
    physics, scripts, settings and terrain tools.
    ========================================================================== */
@@ -1695,4 +1695,34 @@
   margin: 0 0 8px;
   font-size: 12px;
   line-height: 1.55;
+}
+
+.re-create--join {
+  max-width: 430px;
+}
+
+.re-create--join .re-create__body {
+  display: block;
+}
+
+.re-create--join .re-create__side {
+  border-left: 0;
+  padding: 18px 20px;
+}
+
+.re-join__code {
+  font-family: ui-monospace, monospace;
+  font-size: 20px !important;
+  letter-spacing: 6px;
+  text-align: center;
+}
+
+.re-join__error {
+  margin: 0;
+  padding: 7px 9px;
+  border-radius: 7px;
+  border: 1px solid rgba(248, 113, 113, 0.4);
+  background: rgba(248, 113, 113, 0.1);
+  color: #fecaca;
+  font-size: 11px;
 }

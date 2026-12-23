@@ -184,6 +184,37 @@ export function IconMegaphone(props: IconProps) {
   );
 }
 
+export function IconUsers(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <circle cx="9" cy="8.5" r="3.2" />
+      <path d="M3.5 19.2c0-3.1 2.5-5.2 5.5-5.2s5.5 2.1 5.5 5.2" />
+      <path d="M16 5.7a3 3 0 0 1 0 5.7" />
+      <path d="M17.2 13.8c2.1.5 3.3 2.3 3.3 4.4" />
+    </svg>
+  );
+}
+
+export function IconServer(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <rect x="3.5" y="4" width="17" height="6" rx="1.6" />
+      <rect x="3.5" y="14" width="17" height="6" rx="1.6" />
+      <path d="M7 7h.01M7 17h.01" />
+      <path d="M11 7h6M11 17h6" />
+    </svg>
+  );
+}
+
+export function IconChat(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M4 5.5h16v10H9l-4.5 3.4v-3.4H4Z" />
+      <path d="M8 9h8M8 12h5" />
+    </svg>
+  );
+}
+
 export function IconBolt(props: IconProps) {
   return (
     <svg {...base(props)}>

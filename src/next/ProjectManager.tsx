@@ -15,13 +15,16 @@ import {
   IconInfo,
   IconLayers,
   IconLogout,
+  IconMove,
   IconPlus,
   IconSearch,
   IconSun,
   IconTerminal,
   IconTrash,
+  IconUsers,
 } from "../components/icons";
 import { PROJECT_TEMPLATES, type ProjectTemplate, type TemplateId } from "./templates";
+import { getCollabProfile } from "../engine/collab";
 
 type View = "projects" | "templates" | "about";
 
@@ -33,6 +36,8 @@ interface ProjectManagerProps {
   onDelete: (project: Project) => void;
   onImport: (file: File) => Promise<void>;
   onExit: () => void;
+  onJoin: (code: string, name: string) => Promise<void>;
+  initialJoinCode?: string;
 }
 
 const COVER_CLASS: Record<string, string> = {
@@ -49,13 +54,15 @@ function TemplateGlyph({ template, size = 22 }: { template: ProjectTemplate; siz
   if (template.workspace === "2d") return <IconGrid size={size} />;
   if (template.id === "terrain") return <IconLayers size={size} />;
   if (template.id === "physics") return <IconBolt size={size} />;
+  if (template.id === "game3d") return <IconMove size={size} />;
   return <IconCube size={size} />;
 }
 
-export function ProjectManager({ projects, onCreate, onOpen, onDuplicate, onDelete, onImport, onExit }: ProjectManagerProps) {
+export function ProjectManager({ projects, onCreate, onOpen, onDuplicate, onDelete, onImport, onExit, onJoin, initialJoinCode }: ProjectManagerProps) {
   const [view, setView] = useState<View>("projects");
   const [query, setQuery] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
+  const [joinOpen, setJoinOpen] = useState(Boolean(initialJoinCode));
   const [pendingDelete, setPendingDelete] = useState<Project | null>(null);
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -94,8 +101,8 @@ export function ProjectManager({ projects, onCreate, onOpen, onDuplicate, onDele
   return (
     <div className="re-app">
       <aside className="re-rail">
-        <div className="re-rail__brand" aria-label="Real Engine">
-          <span>RE</span>
+        <div className="re-rail__brand" aria-label="Pixel Engine">
+          <span>PE</span>
         </div>
         <nav className="re-rail__nav" aria-label="Navegação principal">
           <button type="button" className={view === "projects" ? "is-active" : ""} onClick={() => setView("projects")} title="Projetos" aria-label="Projetos">
@@ -118,7 +125,7 @@ export function ProjectManager({ projects, onCreate, onOpen, onDuplicate, onDele
       <main className="re-main">
         <header className="re-topbar">
           <div className="re-topbar__title">
-            <span className="re-eyebrow">Real Engine · Studio</span>
+            <span className="re-eyebrow">Pixel Engine · Studio</span>
             <h1>{view === "projects" ? "Projetos" : view === "templates" ? "Modelos" : "Engine"}</h1>
           </div>
           <div className="re-topbar__actions">
@@ -129,6 +136,9 @@ export function ProjectManager({ projects, onCreate, onOpen, onDuplicate, onDele
                 {query ? <button type="button" onClick={() => setQuery("")} aria-label="Limpar busca"><IconClose size={12} /></button> : null}
               </label>
             ) : null}
+            <button type="button" className="re-btn re-btn--ghost" onClick={() => setJoinOpen(true)}>
+              <IconUsers size={15} /> Entrar em sessão
+            </button>
             <button type="button" className="re-btn re-btn--ghost" onClick={() => importRef.current?.click()} disabled={busy}>
               <IconDownload size={15} /> Importar
             </button>
@@ -171,7 +181,7 @@ export function ProjectManager({ projects, onCreate, onOpen, onDuplicate, onDele
                   <button type="button" className="re-link" onClick={() => setView("templates")}>Ver todos <IconArrowRight size={14} /></button>
                 </header>
                 <div className="re-template-row">
-                  {PROJECT_TEMPLATES.slice(0, 5).map((template) => (
+                  {PROJECT_TEMPLATES.slice(0, 6).map((template) => (
                     <button key={template.id} type="button" className="re-template" onClick={() => void onCreate({ name: template.name, kind: template.workspace === "2d" ? "2D" : "3D", template: template.id })}>
                       <span className={`re-template__glyph is-${template.workspace}`}><TemplateGlyph template={template} /></span>
                       <strong>{template.name}</strong>
@@ -264,7 +274,7 @@ export function ProjectManager({ projects, onCreate, onOpen, onDuplicate, onDele
           {view === "about" ? (
             <section className="re-about">
               <div className="re-about__intro">
-                <span className="re-eyebrow">Real Engine 2</span>
+                <span className="re-eyebrow">Pixel Engine 2</span>
                 <h2>Um estúdio de jogos com sistemas reais.</h2>
                 <p>A segunda geração reorganiza o estúdio em torno de cenas, componentes e ferramentas de produção. Tudo o que aparece na interface opera sobre a cena ativa.</p>
               </div>
@@ -322,6 +332,17 @@ export function ProjectManager({ projects, onCreate, onOpen, onDuplicate, onDele
         />
       ) : null}
 
+      {joinOpen ? (
+        <JoinSessionDialog
+          initialCode={initialJoinCode}
+          onClose={() => setJoinOpen(false)}
+          onJoin={async (code, name) => {
+            await onJoin(code, name);
+            setJoinOpen(false);
+          }}
+        />
+      ) : null}
+
       {pendingDelete ? (
         <div className="re-modal-scrim" onClick={() => setPendingDelete(null)}>
           <div className="re-confirm" onClick={(event) => event.stopPropagation()}>
@@ -334,6 +355,81 @@ export function ProjectManager({ projects, onCreate, onOpen, onDuplicate, onDele
           </div>
         </div>
       ) : null}
+    </div>
+  );
+}
+
+function JoinSessionDialog({
+  initialCode,
+  onClose,
+  onJoin,
+}: {
+  initialCode?: string;
+  onClose: () => void;
+  onJoin: (code: string, name: string) => Promise<void>;
+}) {
+  const [code, setCode] = useState(initialCode ?? "");
+  const [name, setName] = useState(() => getCollabProfile().name);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = async () => {
+    if (!code.trim()) {
+      setError("Informe o código de convite.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await onJoin(code.trim().toUpperCase(), name.trim());
+    } catch (cause) {
+      setError((cause as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="re-modal-scrim" onClick={onClose}>
+      <div className="re-create re-create--join" onClick={(event) => event.stopPropagation()}>
+        <header className="re-create__head">
+          <div>
+            <span className="re-eyebrow">Colaboração</span>
+            <h2>Entrar em uma sessão</h2>
+          </div>
+          <button type="button" className="re-icon-btn" onClick={onClose} aria-label="Fechar"><IconClose size={18} /></button>
+        </header>
+        <div className="re-create__body">
+          <div className="re-create__side">
+            <label className="re-field">
+              <span>Código do convite</span>
+              <input
+                autoFocus
+                value={code}
+                maxLength={8}
+                className="re-join__code"
+                onChange={(event) => setCode(event.target.value.toUpperCase())}
+                onKeyDown={(event) => { if (event.key === "Enter") void submit(); }}
+                placeholder="A1B2C3"
+              />
+            </label>
+            <label className="re-field">
+              <span>Seu nome</span>
+              <input value={name} maxLength={40} onChange={(event) => setName(event.target.value)} placeholder="Seu nome" />
+            </label>
+            {error ? <p className="re-join__error" role="alert">{error}</p> : null}
+            <p className="re-create__hint">
+              A sessão abre o projeto compartilhado com até 5 participantes. O host controla permissões de cada pessoa.
+            </p>
+          </div>
+        </div>
+        <footer className="re-create__foot">
+          <button type="button" className="re-btn re-btn--ghost" onClick={onClose}>Cancelar</button>
+          <button type="button" className="re-btn re-btn--primary" disabled={busy} onClick={() => void submit()}>
+            {busy ? "Entrando…" : "Entrar e abrir"} <IconArrowRight size={15} />
+          </button>
+        </footer>
+      </div>
     </div>
   );
 }
