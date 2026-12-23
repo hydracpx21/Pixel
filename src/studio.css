@@ -5867,3 +5867,32 @@ body.is-resizing-panels .studio-dock__resizer {
 .scene-editor-inline .select-field {
   flex: 1 1 120px;
 }
+
+.model-import__field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.model-import__field span {
+  flex: 0 0 96px;
+  color: #8493aa;
+  font-size: 10.5px;
+}
+
+.model-import__field select {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 9px;
+  border: 1px solid #223047;
+  border-radius: 7px;
+  background: #101722;
+  color: #e9f3ff;
+  font-size: 11.5px;
+}
+
+.model-import__dimensions strong {
+  font-size: 14px;
+}

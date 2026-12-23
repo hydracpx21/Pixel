@@ -385,6 +385,9 @@ export interface ModelAsset {
   stats?: ModelAssetStats;
   animations?: string[];
   scripts?: string[];
+  unitScale?: number;
+  unitLabel?: string;
+  bounds?: { min: [number, number, number]; max: [number, number, number] };
 }
 
 export interface ScriptAsset {

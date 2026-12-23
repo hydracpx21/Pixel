@@ -2,8 +2,10 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { TransformControls } from "three/examples/jsm/controls/TransformControls.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { clone as cloneSkeleton } from "three/examples/jsm/utils/SkeletonUtils.js";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { sampleTrack } from "./AnimationPlayer";
-import { modelAutoScale, prepareModelFiles, type PreparedModel } from "./modelImport";
+import type { PreparedModel } from "./modelImport";
 import { InfiniteGrid } from "./infiniteGrid";
 import { normalizeAtmosphere, SkyAtmosphere } from "./skySystem";
 import { PhysicsSystem } from "./PhysicsSystem";
@@ -241,6 +243,9 @@ export class GameEngine {
   private inputs = new Set<string>();
   private pressed = new Set<string>();
   private audioObjects: THREE.Audio[] = [];
+  private physicsRebuildTimer: number | undefined;
+  private modelCache = new Map<string, Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }>>();
+  private environmentTexture?: THREE.Texture;
   private particleStates = new Map<string, ParticleState>();
   private shaderMaterials = new Set<THREE.ShaderMaterial>();
   private textureCache = new Map<string, TextureEntry>();
@@ -292,15 +297,16 @@ export class GameEngine {
     this.normalizeProject();
     this.activeSceneId = project.activeSceneId;
 
+    const coarsePointer = window.matchMedia?.("(pointer: coarse)").matches ?? false;
     this.renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: true,
+      antialias: !coarsePointer,
       powerPreference: "high-performance",
       alpha: false,
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.shadowMap.enabled = true;
-    this.renderer.setPixelRatio(project.render.pixelRatio);
+    this.renderer.shadowMap.autoUpdate = true;
     this.applyRenderSettings(project.render);
     try {
       const gl = this.renderer.getContext();
@@ -379,6 +385,17 @@ export class GameEngine {
     this.scene2D.add(this.grid2D);
     this.editorGizmos.name = "EditorGizmos";
     this.scene.add(this.editorGizmos);
+
+    try {
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      const room = new RoomEnvironment();
+      this.environmentTexture = pmrem.fromScene(room, 0.04).texture;
+      this.scene3D.environment = this.environmentTexture;
+      this.scene3D.environmentIntensity = 0.55;
+      pmrem.dispose();
+    } catch {
+      /* environment generation unavailable on this GPU */
+    }
 
     this.audioListener = new THREE.AudioListener();
     this.scene3D.add(this.audioListener);
@@ -481,7 +498,9 @@ export class GameEngine {
     this.renderer.toneMapping = toneMapping;
     this.renderer.toneMappingExposure = settings.exposure;
     this.renderer.shadowMap.type = this.shadowType(settings.shadowType);
-    this.renderer.setPixelRatio(settings.pixelRatio);
+    const deviceRatio = window.devicePixelRatio || 1;
+    const coarse = window.matchMedia?.("(pointer: coarse)").matches ?? false;
+    this.renderer.setPixelRatio(Math.min(deviceRatio, Math.max(0.5, settings.pixelRatio), coarse ? 1.5 : 2));
   }
 
   private shadowType(type: RenderSettings["shadowType"]): THREE.ShadowMapType {
@@ -752,22 +771,24 @@ export class GameEngine {
   private applyShadowSettings(light: THREE.Light, component: LightComponent): void {
     const shadow = (light as THREE.DirectionalLight).shadow;
     if (!shadow) return;
-    shadow.mapSize.set(component.shadowMapSize, component.shadowMapSize);
+    const size = Math.min(4096, Math.max(512, Math.round(component.shadowMapSize)));
+    shadow.mapSize.set(size, size);
     shadow.bias = component.shadowBias;
-    shadow.normalBias = component.shadowNormalBias;
-    shadow.radius = component.shadowRadius;
+    shadow.normalBias = Math.max(0.005, component.shadowNormalBias);
+    shadow.radius = Math.max(0, component.shadowRadius);
     if (light instanceof THREE.DirectionalLight) {
       const camera = shadow.camera;
-      camera.left = -30;
-      camera.right = 30;
-      camera.top = 30;
-      camera.bottom = -30;
-      camera.near = 0.5;
-      camera.far = 90;
+      const extent = Math.min(300, Math.max(8, component.range * 1.8));
+      camera.left = -extent;
+      camera.right = extent;
+      camera.top = extent;
+      camera.bottom = -extent;
+      camera.near = 0.2;
+      camera.far = Math.max(20, extent * 3 + 20);
       camera.updateProjectionMatrix();
     }
     if (light instanceof THREE.SpotLight) {
-      shadow.camera.near = 0.5;
+      shadow.camera.near = 0.2;
       shadow.camera.far = Math.max(5, component.range * 2);
       shadow.camera.updateProjectionMatrix();
     }
@@ -969,6 +990,10 @@ export class GameEngine {
     }
     material.userData.materialId = asset.id;
     material.userData.outlineWidth = asset.outlineWidth ?? 0;
+    const anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    for (const value of Object.values(material)) {
+      if (value instanceof THREE.Texture) value.anisotropy = anisotropy;
+    }
     return material;
   }
 
@@ -1051,83 +1076,104 @@ export class GameEngine {
     material.map = map;
   }
 
+  private loadModelAsset(asset: { id: string; dataUrl: string }): Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }> {
+    const cached = this.modelCache.get(asset.id);
+    if (cached) return cached;
+    const request = new Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }>((resolve, reject) => {
+      new GLTFLoader().load(asset.dataUrl, (gltf) => resolve({ scene: gltf.scene, animations: gltf.animations }), undefined, reject);
+    }).catch((error) => {
+      this.modelCache.delete(asset.id);
+      throw error;
+    });
+    this.modelCache.set(asset.id, request);
+    return request;
+  }
+
+  private prepareModelMaterials(root: THREE.Object3D): void {
+    const anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    root.traverse((child) => {
+      if (!(child instanceof THREE.Mesh)) return;
+      child.castShadow = true;
+      child.receiveShadow = true;
+      child.material = Array.isArray(child.material)
+        ? child.material.map((material) => material.clone())
+        : child.material.clone();
+      const materials = Array.isArray(child.material) ? child.material : [child.material];
+      for (const material of materials) {
+        if (!material) continue;
+        for (const value of Object.values(material)) {
+          if (!(value instanceof THREE.Texture)) continue;
+          value.anisotropy = anisotropy;
+          if (value === (material as THREE.MeshStandardMaterial).map) value.colorSpace = THREE.SRGBColorSpace;
+          if (value === (material as THREE.MeshStandardMaterial).emissiveMap) value.colorSpace = THREE.SRGBColorSpace;
+        }
+        material.needsUpdate = true;
+      }
+    });
+  }
+
   private loadModel(nodeId: string, target: THREE.Group, assetId: string): void {
     const asset = this.project.assets.models.find((item) => item.id === assetId);
     if (!asset) return;
-    new GLTFLoader().load(
-      asset.dataUrl,
-      (gltf) => {
-        const record = this.records.get(nodeId);
-        if (!record || record.object !== target) return;
-        const root = gltf.scene;
-        const autoScale = modelAutoScale(asset.dimensions, { format: asset.format });
-        const holder = new THREE.Group();
-        holder.name = root.name || "Model";
-        if (autoScale !== 1) holder.scale.setScalar(autoScale);
-        holder.add(root);
-        this.markModelParts(root);
+    this.loadModelAsset(asset).then((gltf) => {
+      const record = this.records.get(nodeId);
+      if (!record || record.object !== target) return;
+      const root = cloneSkeleton(gltf.scene) as THREE.Group;
+      const holder = new THREE.Group();
+      holder.name = root.name || "Model";
+      holder.add(root);
+      this.markModelParts(root);
+      root.traverse((child) => {
+        child.userData.nodeId = nodeId;
+      });
+      this.prepareModelMaterials(root);
+      target.clear();
+      target.add(holder);
+      const baseMaterial = record.data.mesh?.materialId ? record.material : null;
+      if (baseMaterial) {
         root.traverse((child) => {
-          child.userData.nodeId = nodeId;
-          if (child instanceof THREE.Mesh) {
-            child.castShadow = true;
-            child.receiveShadow = true;
-            const materials = Array.isArray(child.material) ? child.material : [child.material];
-            materials.forEach((material) => {
-              if ("map" in material && material.map) {
-                (material as THREE.MeshStandardMaterial).map!.colorSpace = THREE.SRGBColorSpace;
-              }
-            });
-          }
+          if (child instanceof THREE.Mesh) child.material = baseMaterial;
         });
-        target.clear();
-        target.add(holder);
-        const baseMaterial = record.data.mesh?.materialId ? record.material : null;
-        if (baseMaterial) {
-          root.traverse((child) => {
-            if (child instanceof THREE.Mesh) child.material = baseMaterial;
-          });
-        }
-        this.applyModelPartTextures(root, record.data.mesh?.partTextures);
+      }
+      this.applyModelPartTextures(root, record.data.mesh?.partTextures);
 
-        record.modelMixer?.stopAllAction();
-        record.modelMixer?.uncacheRoot(root);
-        record.modelMixer = undefined;
-        record.modelActions = undefined;
-        if (gltf.animations.length > 0) {
-          const mixer = new THREE.AnimationMixer(root);
-          const actions = new Map<string, THREE.AnimationAction>();
-          gltf.animations.forEach((clip) => actions.set(clip.name, mixer.clipAction(clip)));
-          record.modelMixer = mixer;
-          record.modelActions = actions;
-          const wanted = record.data.mesh?.modelClip;
-          const clipName = wanted && actions.has(wanted) ? wanted : gltf.animations[0]?.name;
-          if (clipName) {
-            record.data.mesh && (record.data.mesh.modelClip = clipName);
-            actions.get(clipName)?.reset().play();
-          }
+      record.modelMixer?.stopAllAction();
+      record.modelMixer?.uncacheRoot(root);
+      record.modelMixer = undefined;
+      record.modelActions = undefined;
+      this.schedulePhysicsRebuild();
+      if (gltf.animations.length > 0) {
+        const mixer = new THREE.AnimationMixer(root);
+        const actions = new Map<string, THREE.AnimationAction>();
+        gltf.animations.forEach((clip) => actions.set(clip.name, mixer.clipAction(clip)));
+        record.modelMixer = mixer;
+        record.modelActions = actions;
+        const wanted = record.data.mesh?.modelClip;
+        const clipName = wanted && actions.has(wanted) ? wanted : gltf.animations[0]?.name;
+        if (clipName) {
+          record.data.mesh && (record.data.mesh.modelClip = clipName);
+          actions.get(clipName)?.reset().play();
         }
-        if (record.data.mesh?.autoRig && this.getModelBones(nodeId).length === 0) {
-          this.createHumanoidRig(nodeId);
-        }
-        const storedPose = record.data.bonePose;
-        if (storedPose) {
-          Object.entries(storedPose).forEach(([boneName, transform]) => {
-            const bone = this.findBone(nodeId, boneName);
-            if (!bone) return;
-            bone.position.set(...transform.position);
-            bone.rotation.set(transform.rotation[0] * DEG, transform.rotation[1] * DEG, transform.rotation[2] * DEG);
-            bone.scale.set(...transform.scale);
-          });
-          root.updateMatrixWorld(true);
-        }
-        this.callbacks.onSelection?.(this.getSelection());
-        this.callbacks.onTree?.(this.getTree());
-        if (this.selectedNodeId === nodeId) this.frameSelected();
-        this.queueSave();
-      },
-      undefined,
-      () => this.log(`Falha ao carregar modelo ${asset.name}`, "error"),
-    );
+      }
+      if (record.data.mesh?.autoRig && this.getModelBones(nodeId).length === 0) {
+        this.createHumanoidRig(nodeId);
+      }
+      const storedPose = record.data.bonePose;
+      if (storedPose) {
+        Object.entries(storedPose).forEach(([boneName, transform]) => {
+          const bone = this.findBone(nodeId, boneName);
+          if (!bone) return;
+          bone.position.set(...transform.position);
+          bone.rotation.set(transform.rotation[0] * DEG, transform.rotation[1] * DEG, transform.rotation[2] * DEG);
+          bone.scale.set(...transform.scale);
+        });
+        root.updateMatrixWorld(true);
+      }
+      this.callbacks.onSelection?.(this.getSelection());
+      this.callbacks.onTree?.(this.getTree());
+      if (this.selectedNodeId === nodeId) this.frameSelected();
+      this.queueSave();
+    }).catch(() => this.log(`Falha ao carregar modelo ${asset.name}`, "error"));
   }
 
   setModelClip(nodeId: string, clipName: string | null): void {
@@ -1308,10 +1354,11 @@ export class GameEngine {
     const record = this.records.get(data.id);
     if (!record) return;
     const playerObject = record.object;
+    const colliders = this.playerColliders(playerObject);
     this.player = new PlayerController(
       { ...DEFAULT_PLAYER, ...data.player },
       playerObject,
-      () => this.playerColliders(playerObject),
+      () => colliders,
     );
     this.player.resize(this.editor3D.aspect);
     this.playerNodeId = data.id;
@@ -1335,7 +1382,9 @@ export class GameEngine {
   }
 
   private updateModelAnimations(delta: number): void {
-    this.records.forEach((record) => record.modelMixer?.update(delta));
+    this.records.forEach((record) => {
+      if (record.data.visible && record.modelMixer) record.modelMixer.update(delta);
+    });
   }
 
   private skyboxActive(settings: SceneSettings = this.activeScene.settings): boolean {
@@ -2584,35 +2633,20 @@ export class GameEngine {
   ): void {
     const asset = this.project.assets.models.find((item) => item.id === assetId);
     if (!asset) return;
-    new GLTFLoader().load(
-      asset.dataUrl,
-      (gltf) => {
-        const autoScale = modelAutoScale(asset.dimensions, { format: asset.format });
-        this.markModelParts(gltf.scene);
-        gltf.scene.traverse((child) => {
-          if (child instanceof THREE.Mesh) {
-            child.castShadow = true;
-            child.receiveShadow = true;
-            const materials = Array.isArray(child.material) ? child.material : [child.material];
-            materials.forEach((material) => {
-              if ("map" in material && material.map) (material as THREE.MeshStandardMaterial).map!.colorSpace = THREE.SRGBColorSpace;
-            });
-          }
+    this.loadModelAsset(asset).then((gltf) => {
+      const scene = cloneSkeleton(gltf.scene) as THREE.Group;
+      this.markModelParts(scene);
+      this.prepareModelMaterials(scene);
+      if (baseMaterial) {
+        scene.traverse((child) => {
+          if (child instanceof THREE.Mesh) child.material = baseMaterial;
         });
-        if (baseMaterial) {
-          gltf.scene.traverse((child) => {
-            if (child instanceof THREE.Mesh) child.material = baseMaterial;
-          });
-        }
-        this.applyModelPartTextures(gltf.scene, partTextures);
-        const holder = new THREE.Group();
-        if (autoScale !== 1) holder.scale.setScalar(autoScale);
-        holder.add(gltf.scene);
-        target.add(holder);
-      },
-      undefined,
-      () => this.log(`Falha ao carregar modelo ${asset.name}`, "error"),
-    );
+      }
+      this.applyModelPartTextures(scene, partTextures);
+      const holder = new THREE.Group();
+      holder.add(scene);
+      target.add(holder);
+    }).catch(() => this.log(`Falha ao carregar modelo ${asset.name}`, "error"));
   }
 
   private loadStartupScenes(): void {
@@ -3073,7 +3107,7 @@ export class GameEngine {
       if (!data.body?.enabled) continue;
       const record = this.records.get(data.id);
       if (!record) continue;
-      const size = this.nodeSize(data, record.object);
+      const bounds = this.nodeBounds(data, record.object);
       this.physics.add({
         id: data.id,
         name: data.name,
@@ -3089,7 +3123,8 @@ export class GameEngine {
         angularDamping: data.body.angularDamping,
         offsetY: data.body.offsetY,
         debug: data.body.debug,
-        size,
+        size: bounds.size,
+        center: bounds.center,
       });
       count += 1;
     }
@@ -3097,22 +3132,57 @@ export class GameEngine {
     this.callbacks.onPhysics?.(this.getPhysicsInfo());
   }
 
-  private nodeSize(data: NodeData, object: THREE.Object3D): [number, number, number] {
+  private schedulePhysicsRebuild(): void {
+    if (!this.playing || !this.activeScene.settings.physicsEnabled) return;
+    window.clearTimeout(this.physicsRebuildTimer);
+    this.physicsRebuildTimer = window.setTimeout(() => {
+      if (!this.playing) return;
+      this.physics?.dispose();
+      this.physics = null;
+      this.buildPhysics();
+    }, 200);
+  }
+
+  private nodeBounds(
+    data: NodeData,
+    object: THREE.Object3D,
+  ): { size: [number, number, number]; center: [number, number, number] } {
     if (data.sprite) {
-      return [
-        Math.max(0.05, data.sprite.width * Math.abs(data.transform.scale[0])),
-        Math.max(0.05, data.sprite.height * Math.abs(data.transform.scale[1])),
-        0.2,
-      ];
+      return {
+        size: [
+          Math.max(0.05, data.sprite.width * Math.abs(data.transform.scale[0])),
+          Math.max(0.05, data.sprite.height * Math.abs(data.transform.scale[1])),
+          0.2,
+        ],
+        center: [0, 0, 0],
+      };
     }
     const box = new THREE.Box3().setFromObject(object);
-    if (box.isEmpty()) return [0.5, 0.5, 0.5];
+    if (box.isEmpty() && data.mesh?.primitive === "model") {
+      const model = this.project.assets.models.find((item) => item.id === data.mesh?.modelAssetId);
+      if (model?.bounds) {
+        const scale = data.transform.scale;
+        const size = [
+          Math.abs(model.bounds.max[0] - model.bounds.min[0]) * Math.abs(scale[0]),
+          Math.abs(model.bounds.max[1] - model.bounds.min[1]) * Math.abs(scale[1]),
+          Math.abs(model.bounds.max[2] - model.bounds.min[2]) * Math.abs(scale[2]),
+        ] as [number, number, number];
+        const center = [
+          ((model.bounds.max[0] + model.bounds.min[0]) / 2) * scale[0],
+          ((model.bounds.max[1] + model.bounds.min[1]) / 2) * scale[1],
+          ((model.bounds.max[2] + model.bounds.min[2]) / 2) * scale[2],
+        ] as [number, number, number];
+        return { size, center };
+      }
+    }
+    if (box.isEmpty()) return { size: [0.5, 0.5, 0.5], center: [0, 0, 0] };
     const size = box.getSize(new THREE.Vector3());
-    return [
-      Math.max(0.1, size.x),
-      Math.max(0.1, size.y),
-      Math.max(0.1, size.z),
-    ];
+    const center = box.getCenter(new THREE.Vector3());
+    object.worldToLocal(center);
+    return {
+      size: [Math.max(0.1, size.x), Math.max(0.1, size.y), Math.max(0.1, size.z)],
+      center: [center.x, center.y, center.z],
+    };
   }
 
   private countBodies(): number {
@@ -3556,6 +3626,17 @@ export class GameEngine {
 
   addPrimitive(primitive: PrimitiveKind): string {
     const data = this.createBaseNode("mesh", primitiveName(primitive));
+    const groundY: Partial<Record<PrimitiveKind, number>> = {
+      box: 0.5,
+      sphere: 1,
+      cylinder: 0.5,
+      cone: 0.5,
+      torus: 0.35,
+      capsule: 1,
+      octahedron: 1,
+      terrain: 0,
+    };
+    data.transform.position[1] = groundY[primitive] ?? data.transform.position[1];
     data.mesh = {
       primitive,
       materialId: this.firstMaterial(),
@@ -3564,6 +3645,7 @@ export class GameEngine {
       receiveShadow: true,
     };
     if (primitive === "terrain") data.terrain = { ...DEFAULT_TERRAIN };
+    else data.body = { ...DEFAULT_BODY, enabled: true, type: "static", shape: primitive === "sphere" ? "sphere" : "box", mass: 0, debug: false };
     return this.commitNewNode(data);
   }
 
@@ -3701,6 +3783,7 @@ export class GameEngine {
   addModelNode(modelAssetId: string): string {
     const asset = this.project.assets.models.find((item) => item.id === modelAssetId);
     const data = this.createBaseNode("mesh", asset?.name ?? "Modelo");
+    data.transform.position[1] = 0;
     data.mesh = {
       primitive: "model",
       materialId: null,
@@ -3708,6 +3791,7 @@ export class GameEngine {
       castShadow: true,
       receiveShadow: true,
     };
+    data.body = { ...DEFAULT_BODY, enabled: true, type: "static", shape: "box", mass: 0, debug: false };
     data.scripts = (asset?.scripts ?? []).map((assetId) => ({ assetId, enabled: true }));
     return this.commitNewNode(data);
   }
@@ -5015,6 +5099,9 @@ export class GameEngine {
       fileName: model.fileName,
       format: model.format,
       dimensions: model.dimensions,
+      bounds: model.bounds,
+      unitScale: model.unitScale,
+      unitLabel: model.unitLabel,
       stats: model.stats,
       animations: model.animations,
     };
@@ -5023,7 +5110,7 @@ export class GameEngine {
     const nodeId = addToScene ? this.addModelNode(asset.id) : null;
     if (!nodeId) this.selectAsset("models", asset.id);
     this.log(
-      `Modelo importado: ${asset.name} (${model.format}, ${model.dimensions.map((value) => value.toFixed(2)).join(" × ")} unidades)`,
+      `Modelo importado: ${asset.name} (${model.format}, ${model.dimensions.map((value) => value.toFixed(2)).join(" × ")} m, ${model.unitLabel})`,
       "info",
     );
     this.queueSave();
@@ -5033,7 +5120,7 @@ export class GameEngine {
   async importSkybox(files: File[]): Promise<void> {
     let prepared: PreparedModel | null = null;
     try {
-      prepared = await prepareModelFiles(files);
+      prepared = await (await import("./modelImport")).prepareModelFiles(files);
       const assetId = this.commitImportedModel(prepared, false);
       this.setSceneSettings({
         skybox: { ...this.activeScene.settings.skybox, enabled: true, modelAssetId: assetId },
@@ -5049,7 +5136,7 @@ export class GameEngine {
   async importModel(file: File): Promise<void> {
     let prepared: PreparedModel | null = null;
     try {
-      prepared = await prepareModelFiles([file]);
+      prepared = await (await import("./modelImport")).prepareModelFiles([file]);
       this.commitImportedModel(prepared, false);
     } catch (error) {
       this.log(`Falha ao importar modelo: ${(error as Error).message}`, "error");
@@ -5062,6 +5149,7 @@ export class GameEngine {
     this.pushHistory();
     const asset = this.project.assets.models.find((item) => item.id === id);
     if (!asset) return;
+    this.modelCache.delete(id);
     this.project.assets.models = this.project.assets.models.filter((item) => item.id !== id);
     for (const node of this.activeScene.nodes) {
       if (node.mesh?.modelAssetId === id) {
@@ -5968,6 +6056,8 @@ export class GameEngine {
     window.removeEventListener("resize", this.onWindowResize);
     this.resizeObserver.disconnect();
     if (this.saveTimer) window.clearTimeout(this.saveTimer);
+    if (this.physicsRebuildTimer) window.clearTimeout(this.physicsRebuildTimer);
+    this.modelCache.clear();
     void this.save(false);
     this.stopAudio();
     for (const id of Array.from(this.pluginRuntimes.keys())) this.deactivatePlugin(id, false);
@@ -5985,6 +6075,7 @@ export class GameEngine {
     this.toonGradients.forEach((texture) => texture.dispose());
     this.toonGradients.clear();
     this.atmosphere.dispose();
+    this.environmentTexture?.dispose();
     this.grid3D.dispose();
     this.clearSkybox();
     if (this.rootGroup) this.disposeObjectTree(this.rootGroup);

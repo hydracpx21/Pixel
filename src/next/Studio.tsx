@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import type { Project } from "../data/projects";
 import { createDefaultProject } from "../engine/pro/defaultProject";
 import { loadProjectData } from "../engine/pro/persist";
@@ -29,7 +29,7 @@ import { ScriptsPanel, StudioDock, type DockTab } from "../components/studio/Stu
 import { FileExplorer } from "../components/studio/FileExplorer";
 import { SelectBox } from "../components/studio/SelectBox";
 import { UIOverlayLayer } from "../components/studio/UIOverlayLayer";
-import { ModelImportDialog } from "../components/studio/ModelImportDialog";
+const ModelImportDialog = lazy(() => import("../components/studio/ModelImportDialog").then((module) => ({ default: module.ModelImportDialog })));
 import { ProjectSettingsDialog } from "../components/studio/ProjectSettingsDialog";
 import { SceneManagerPanel } from "../components/studio/SceneManagerPanel";
 import { UI_RESOURCES } from "../engine/pro/uiResources";
@@ -1213,6 +1213,7 @@ export function Studio({ project, onExit, onNewProject, onThumbnail }: StudioPro
       ) : null}
 
       {modelFiles ? (
+        <Suspense fallback={null}>
         <ModelImportDialog
           files={modelFiles}
           onCancel={() => setModelFiles(null)}
@@ -1223,6 +1224,7 @@ export function Studio({ project, onExit, onNewProject, onThumbnail }: StudioPro
             requestAnimationFrame(refresh);
           }}
         />
+        </Suspense>
       ) : null}
 
       <CollabPanel

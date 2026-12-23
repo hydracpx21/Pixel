@@ -19,6 +19,7 @@ export interface PhysicsNode {
   offsetY: number;
   debug: boolean;
   size: [number, number, number];
+  center: [number, number, number];
 }
 
 interface BodyEntry {
@@ -113,6 +114,7 @@ export class PhysicsSystem {
     node.object.getWorldPosition(worldPos);
     const worldQuat = new THREE.Quaternion();
     node.object.getWorldQuaternion(worldQuat);
+    const center = new THREE.Vector3(...node.center).applyQuaternion(worldQuat);
     const shape =
       node.shape === "sphere"
         ? new CANNON.Sphere(Math.max(0.05, Math.max(...node.size) / 2))
@@ -131,13 +133,16 @@ export class PhysicsSystem {
           : node.type === "kinematic"
             ? CANNON.Body.KINEMATIC
             : CANNON.Body.DYNAMIC,
-      position: new CANNON.Vec3(worldPos.x, worldPos.y + node.offsetY, worldPos.z),
+      position: new CANNON.Vec3(worldPos.x + center.x, worldPos.y + center.y + node.offsetY, worldPos.z + center.z),
       shape,
       material: this.materialFor(node),
       linearDamping: node.linearDamping,
       angularDamping: node.angularDamping,
+      allowSleep: true,
     });
     body.quaternion.set(worldQuat.x, worldQuat.y, worldQuat.z, worldQuat.w);
+    body.sleepSpeedLimit = 0.15;
+    body.sleepTimeLimit = 0.6;
     (body as unknown as { userData: { nodeId: string; nodeName: string } }).userData = { nodeId: node.id, nodeName: node.name };
     this.world3.addBody(body);
     return { node, body, debugMesh: new THREE.Mesh() };
@@ -153,7 +158,7 @@ export class PhysicsSystem {
         : new PlanckBox(Math.max(0.05, node.size[0] / 2), Math.max(0.05, node.size[1] / 2));
     const body = this.world2.createBody({
       type: node.type,
-      position: new PlanckVec2(worldPos.x, worldPos.y + node.offsetY),
+      position: new PlanckVec2(worldPos.x + node.center[0], worldPos.y + node.center[1] + node.offsetY),
       angle: node.object.rotation.z,
       linearDamping: node.linearDamping,
       angularDamping: node.angularDamping,
@@ -202,9 +207,9 @@ export class PhysicsSystem {
   step(delta: number): void {
     const clamped = Math.min(delta, 1 / 20);
     if (this.world3) {
-      this.world3.step(1 / 60, clamped, 3);
+      this.world3.step(1 / 60, clamped, 5);
     } else if (this.world2) {
-      this.world2.step(1 / 60, Math.max(3, this.iterations), 3);
+      this.world2.step(1 / 60, Math.max(3, this.iterations), 4);
     }
     this.entries.forEach((entry) => this.syncEntry(entry));
   }
@@ -222,7 +227,8 @@ export class PhysicsSystem {
       node.object.getWorldQuaternion(worldQuat);
       if (this.workspace === "3d") {
         const body = entry.body as CANNON.Body;
-        body.position.set(worldPos.x, worldPos.y + node.offsetY, worldPos.z);
+        const center = new THREE.Vector3(...node.center).applyQuaternion(worldQuat);
+        body.position.set(worldPos.x + center.x, worldPos.y + center.y + node.offsetY, worldPos.z + center.z);
         body.quaternion.set(worldQuat.x, worldQuat.y, worldQuat.z, worldQuat.w);
         body.velocity.setZero();
         body.angularVelocity.setZero();
@@ -231,7 +237,7 @@ export class PhysicsSystem {
           setPosition: (p: PlanckVec2) => void;
           setAngle: (a: number) => void;
         };
-        body.setPosition(new PlanckVec2(worldPos.x, worldPos.y + node.offsetY));
+        body.setPosition(new PlanckVec2(worldPos.x + node.center[0], worldPos.y + node.center[1] + node.offsetY));
         body.setAngle(node.object.rotation.z);
       }
       return;
@@ -239,18 +245,20 @@ export class PhysicsSystem {
     if (node.type !== "dynamic") return;
     if (this.workspace === "3d") {
       const body = entry.body as CANNON.Body;
-      const world = new THREE.Vector3(body.position.x, body.position.y - node.offsetY, body.position.z);
+      const quat = new THREE.Quaternion(body.quaternion.x, body.quaternion.y, body.quaternion.z, body.quaternion.w);
+      const center = new THREE.Vector3(...node.center).applyQuaternion(quat);
+      const world = new THREE.Vector3(body.position.x - center.x, body.position.y - center.y - node.offsetY, body.position.z - center.z);
       const parent = node.object.parent;
       if (parent) parent.worldToLocal(world);
       node.object.position.copy(world);
-      node.object.quaternion.set(body.quaternion.x, body.quaternion.y, body.quaternion.z, body.quaternion.w);
+      node.object.quaternion.copy(quat);
     } else {
       const body = entry.body as unknown as {
         getPosition: () => PlanckVec2;
         getAngle: () => number;
       };
       const position = body.getPosition();
-      const world = new THREE.Vector3(position.x, position.y - node.offsetY, node.object.position.z);
+      const world = new THREE.Vector3(position.x - node.center[0], position.y - node.center[1] - node.offsetY, node.object.position.z);
       const parent = node.object.parent;
       if (parent) parent.worldToLocal(world);
       node.object.position.x = world.x;
@@ -266,7 +274,8 @@ export class PhysicsSystem {
       return;
     }
     entry.debugMesh.visible = true;
-    entry.debugMesh.position.copy(entry.node.object.position);
+    const center = new THREE.Vector3(...entry.node.center).applyQuaternion(entry.node.object.quaternion);
+    entry.debugMesh.position.copy(entry.node.object.position).add(center);
     entry.debugMesh.quaternion.copy(entry.node.object.quaternion);
     if (this.workspace === "2d") {
       entry.debugMesh.position.z += 0.5;
