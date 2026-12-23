@@ -6,7 +6,6 @@ import { SAMPLE_PROJECT_IDS, type Project, type ProjectKind } from "./data/proje
 import { deleteProjectData, deleteSnapshots, loadProjectData, readProjectFile, saveProjectData } from "./engine/pro/persist";
 import { clearCredential, collabAction, getCredential, joinCollabSession, saveCollabProfile, saveCredential } from "./engine/collab";
 import { IconArrowRight, IconBolt } from "./components/icons";
-import { AppUpdateBanner } from "./components/AppUpdateBanner";
 
 const Studio = lazy(() => import("./next/Studio").then((module) => ({ default: module.Studio })));
 
@@ -244,7 +243,6 @@ export default function App() {
           {notice}
         </div>
       ) : null}
-      <AppUpdateBanner />
     </>
   );
 }
