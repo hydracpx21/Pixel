@@ -1,8 +1,10 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { Intro } from "./next/Intro";
 import { ProjectManager } from "./next/ProjectManager";
 import { buildTemplateProject, type TemplateId } from "./next/templates";
 import { SAMPLE_PROJECT_IDS, type Project, type ProjectKind } from "./data/projects";
-import { deleteProjectData, loadProjectData, readProjectFile, saveProjectData } from "./engine/pro/persist";
+import { deleteProjectData, deleteSnapshots, loadProjectData, readProjectFile, saveProjectData } from "./engine/pro/persist";
+import { clearCredential, collabAction, getCredential, joinCollabSession, saveCollabProfile, saveCredential } from "./engine/collab";
 import { IconArrowRight, IconBolt } from "./components/icons";
 
 const Studio = lazy(() => import("./next/Studio").then((module) => ({ default: module.Studio })));
@@ -44,7 +46,15 @@ export default function App() {
   const [projects, setProjects] = useState<Project[]>(loadProjects);
   const [studioProject, setStudioProject] = useState<Project | null>(null);
   const [exited, setExited] = useState(false);
+  const [booting, setBooting] = useState(() => {
+    try {
+      return !sessionStorage.getItem("pixel_intro_seen");
+    } catch {
+      return true;
+    }
+  });
   const [notice, setNotice] = useState<string | null>(null);
+  const [joinCode] = useState(() => new URLSearchParams(window.location.search).get("join") ?? "");
   const noticeTimer = useRef<number | undefined>(undefined);
 
   useEffect(() => {
@@ -109,7 +119,40 @@ export default function App() {
   const deleteProject = (project: Project) => {
     setProjects((current) => current.filter((item) => item.id !== project.id));
     void deleteProjectData(project.id);
+    void deleteSnapshots(project.id);
+    const credential = getCredential(project.id);
+    if (credential) {
+      void collabAction(credential, "close").catch(() => collabAction(credential, "leave").catch(() => undefined));
+    }
+    clearCredential(project.id);
     notify(`Projeto “${project.name}” excluído`);
+  };
+
+  const joinCollab = async (code: string, name: string) => {
+    const profile = saveCollabProfile(name);
+    const payload = await joinCollabSession(code, profile);
+    if (!payload.project) throw new Error("A sessão não possui dados de projeto.");
+    const id = `collab-${payload.session.id}`;
+    await saveProjectData(payload.project, id);
+    saveCredential({
+      sessionId: payload.session.id,
+      token: payload.token,
+      code: payload.session.code,
+      projectId: id,
+    });
+    const project: Project = {
+      id,
+      name: `${payload.session.projectName} · ${payload.session.code}`,
+      folder: `Sessões/${payload.session.code}`,
+      updatedLabel: nowLabel(),
+      kind: payload.project.scenes.some((scene) => scene.workspace === "3d") ? "3D" : "2D",
+      cover: "cityNight",
+      template: "empty3d",
+    };
+    setProjects((current) => [project, ...current.filter((item) => item.id !== id)]);
+    setStudioProject(project);
+    if (window.location.search) window.history.replaceState({}, "", window.location.pathname);
+    notify(`Conectado à sessão ${payload.session.code}`);
   };
 
   const importProject = async (file: File) => {
@@ -140,7 +183,7 @@ export default function App() {
   if (exited) {
     return (
       <div className="re-exit">
-        <div className="re-exit__mark">RE</div>
+        <div className="re-exit__mark">PE</div>
         <h1>Sessão encerrada</h1>
         <p>Seus projetos continuam salvos neste navegador.</p>
         <button
@@ -151,7 +194,7 @@ export default function App() {
             setStudioProject(null);
           }}
         >
-          Reabrir Real Engine <IconArrowRight size={15} />
+          Reabrir Pixel Engine <IconArrowRight size={15} />
         </button>
       </div>
     );
@@ -159,8 +202,20 @@ export default function App() {
 
   return (
     <>
+      {booting ? (
+        <Intro
+          onDone={() => {
+            setBooting(false);
+            try {
+              sessionStorage.setItem("pixel_intro_seen", "1");
+            } catch {
+              /* session storage unavailable */
+            }
+          }}
+        />
+      ) : null}
       {studioProject ? (
-        <Suspense fallback={<div className="re-boot"><span className="re-boot__mark">RE</span><p>Abrindo estúdio…</p></div>}>
+        <Suspense fallback={<div className="re-boot"><span className="re-boot__mark">PE</span><p>Abrindo estúdio…</p></div>}>
           <Studio
             project={studioProject}
             onExit={() => setStudioProject(null)}
@@ -177,6 +232,8 @@ export default function App() {
           onDelete={deleteProject}
           onImport={importProject}
           onExit={() => setExited(true)}
+          onJoin={joinCollab}
+          initialJoinCode={joinCode}
         />
       )}
 

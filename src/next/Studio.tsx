@@ -11,10 +11,17 @@ import type {
   NodeData,
   PhysicsInfo,
   RenderSettings,
+  RendererInfo,
+  SaveState,
   SceneSettings,
   UIComponent,
   UIKind,
 } from "../engine/pro/types";
+import type { SnapshotMeta } from "../engine/pro/persist";
+import { CollabPanel } from "./CollabPanel";
+import { ExportDialog } from "./ExportDialog";
+import { McpPanel } from "./McpPanel";
+import { useCollab } from "./useCollab";
 import type { AssetFolderView, StatsView, StudioSelection, TreeViewNode } from "../components/studio/viewTypes";
 import { toTree } from "../components/studio/viewTypes";
 import { HierarchyPanel, InspectorPanel } from "../components/studio/StudioPanels";
@@ -54,6 +61,7 @@ import {
   IconScale,
   IconStop,
   IconTerminal,
+  IconUsers,
 } from "../components/icons";
 
 type MenuEntry =
@@ -72,7 +80,7 @@ const ADD_ITEMS: Array<{ primitive: Parameters<GameEngine["addPrimitive"]>[0]; l
   { primitive: "terrain", label: "Terreno" },
 ];
 
-const BOTTOM_TABS: DockTab[] = ["console", "animacao", "shader", "fisica", "terreno", "cenas", "plugins", "2d", "depurador"];
+const BOTTOM_TABS: DockTab[] = ["console", "animacao", "shader", "fisica", "terreno", "plugins", "2d", "depurador"];
 
 function toFolders(assets: AssetCollection): AssetFolderView[] {
   return [
@@ -187,7 +195,12 @@ export function Studio({ project, onExit, onNewProject, onThumbnail }: StudioPro
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(["root"]));
   const [menuOpen, setMenuOpen] = useState<string | null>(null);
   const [addOpen, setAddOpen] = useState(false);
-  const [dialog, setDialog] = useState<"shortcuts" | "about" | "settings" | "scenes" | null>(null);
+  const [dialog, setDialog] = useState<"shortcuts" | "about" | "settings" | "scenes" | "recovery" | "mcp" | null>(null);
+  const [saveState, setSaveState] = useState<SaveState>({ status: "saved", at: Date.now() });
+  const [rendererInfo, setRendererInfo] = useState<RendererInfo | null>(null);
+  const [snapshots, setSnapshots] = useState<SnapshotMeta[]>([]);
+  const [collabOpen, setCollabOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [modelFiles, setModelFiles] = useState<File[] | null>(null);
   const [coverPreview, setCoverPreview] = useState<string | undefined>(project.thumbnail);
@@ -198,6 +211,9 @@ export function Studio({ project, onExit, onNewProject, onThumbnail }: StudioPro
   const selIndex = useRef(-1);
   const suppressHistory = useRef(false);
   const toastTimer = useRef<number | undefined>(undefined);
+  const collab = useCollab(project, () => engineRef.current);
+  const collabRef = useRef(collab);
+  collabRef.current = collab;
 
   const notify = (message: string) => {
     setToast(message);
@@ -282,6 +298,9 @@ export function Studio({ project, onExit, onNewProject, onThumbnail }: StudioPro
           },
           onTree: () => refresh(),
           onSelection: applySelection,
+          onSaveState: setSaveState,
+          onRenderer: setRendererInfo,
+          onProjectChange: (data) => collabRef.current.handleProjectChange(data),
           onAssets: () => refresh(),
           onStats: (next) =>
             setStats({
@@ -328,6 +347,28 @@ export function Studio({ project, onExit, onNewProject, onThumbnail }: StudioPro
 
   const engine = () => engineRef.current;
   const workspace = engine()?.getWorkspace() ?? "3d";
+
+  useEffect(() => {
+    collabRef.current.sendPresence(selection ? { kind: selection.kind, name: selection.name } : null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selection?.kind === "node" ? selection.id : null]);
+
+  const openRecovery = async () => {
+    const list = (await engine()?.listSnapshots()) ?? [];
+    setSnapshots(list);
+    setDialog("recovery");
+  };
+
+  const restoreSnapshot = async (snapshotId: string) => {
+    const restored = await engine()?.restoreSnapshot(snapshotId);
+    if (restored) {
+      setDialog(null);
+      refresh();
+      notify("Alterações recuperadas");
+    } else {
+      notify("Não foi possível recuperar esta versão");
+    }
+  };
 
   useEffect(() => {
     const update = () => setCompact(window.matchMedia("(max-width: 1080px)").matches);
@@ -674,7 +715,9 @@ export function Studio({ project, onExit, onNewProject, onThumbnail }: StudioPro
         { label: "Novo projeto…", action: () => { if (onNewProject) { saveProject(); onNewProject(); } }, disabled: !onNewProject },
         { label: "Importar projeto JSON…", action: () => importRef.current?.click() },
         { label: "Salvar projeto", shortcut: "Ctrl+S", action: saveProject },
+        { label: "Recuperar alterações…", action: () => void openRecovery() },
         { label: "Exportar projeto JSON", action: () => engine()?.exportProject() },
+        { label: "Exportar jogo independente…", action: () => setExportOpen(true) },
         "sep",
         { label: "Importar modelo 3D…", action: () => modelInputRef.current?.click() },
         "sep",
@@ -713,6 +756,8 @@ export function Studio({ project, onExit, onNewProject, onThumbnail }: StudioPro
         { label: "Adicionar Câmera", action: () => addFromPanel("camera") },
         { label: "Adicionar Partículas", action: () => addFromPanel("particles") },
         { label: "Adicionar Áudio", action: () => addFromPanel("audio") },
+        "sep",
+        { label: "Adicionar Jogador", action: () => { engine()?.addPlayer(); refresh(); } },
       ],
     },
     {
@@ -747,6 +792,7 @@ export function Studio({ project, onExit, onNewProject, onThumbnail }: StudioPro
         { label: "Abrir recursos 2D", action: () => openBottom("2d") },
         { label: "Abrir plugins", action: () => openBottom("plugins") },
         "sep",
+        { label: "Servidores MCP…", action: () => setDialog("mcp") },
         { label: "Exportar projeto JSON", action: () => engine()?.exportProject() },
       ],
     },
@@ -782,7 +828,7 @@ export function Studio({ project, onExit, onNewProject, onThumbnail }: StudioPro
       label: "Ajuda",
       items: [
         { label: "Atalhos do editor", action: () => setDialog("shortcuts") },
-        { label: "Sobre o Real Engine", action: () => setDialog("about") },
+        { label: "Sobre o Pixel Engine", action: () => setDialog("about") },
         "sep",
         { label: "Repositório no GitHub", action: () => window.open("https://github.com/hydracpx21/Pixel", "_blank", "noopener,noreferrer") },
         { label: "Reportar problema", action: () => window.open("https://github.com/hydracpx21/Pixel/issues", "_blank", "noopener,noreferrer") },
@@ -800,8 +846,8 @@ export function Studio({ project, onExit, onNewProject, onThumbnail }: StudioPro
       <input id="skybox-file-input" ref={skyboxInputRef} type="file" multiple accept=".fbx,.obj,.dae,.gltf,.glb,.stl,.mtl,.bin,model/gltf-binary,model/gltf+json" className="visually-hidden" onChange={(event) => { const files = Array.from(event.target.files ?? []); const current = engine(); if (files.length > 0 && current) void current.importSkybox(files).then(refresh); event.target.value = ""; }} />
 
       <header className="re-studio__bar">
-        <div className="re-studio__brand" title="Real Engine">
-          <span>RE</span>
+        <div className="re-studio__brand" title="Pixel Engine">
+          <span>PE</span>
         </div>
         <nav className="re-menubar" aria-label="Menu principal">
           {menus.map((menu) => (
@@ -840,6 +886,17 @@ export function Studio({ project, onExit, onNewProject, onThumbnail }: StudioPro
           <button type="button" className={`re-transport__btn${paused ? " is-active" : ""}`} onClick={() => { engine()?.togglePause(); refresh(); }} disabled={!playing} title="Pausar" aria-label="Pausar"><IconPause size={14} /></button>
           <button type="button" className="re-transport__btn" onClick={() => { engine()?.stop(); refresh(); }} disabled={!playing} title="Parar" aria-label="Parar"><IconStop size={13} /></button>
         </div>
+
+        <button
+          type="button"
+          className={`re-collab-trigger${collab.session ? " is-live" : ""}`}
+          onClick={() => setCollabOpen(true)}
+          title="Colaboração em tempo real (até 5 pessoas)"
+        >
+          <IconUsers size={14} />
+          <span>Colaborar</span>
+          {collab.session ? <em>{collab.session.members.length}</em> : null}
+        </button>
 
         <div className="re-studio__tools">
           <button type="button" className={`re-icon-btn${panels.left ? " is-active" : ""}`} onClick={() => togglePanel("left")} title="Painel Cena/Recursos" aria-label="Painel Cena e Recursos"><IconPanelLeft size={17} /></button>
@@ -948,6 +1005,7 @@ export function Studio({ project, onExit, onNewProject, onThumbnail }: StudioPro
                 />
               ) : null}
               {!playing ? <div className="re-viewport__hint">{workspace === "2d" ? "Arraste para mover · Scroll para zoom · Clique para selecionar" : "Arraste para orbitar · Scroll para zoom · Clique para selecionar"}</div> : null}
+              {playing && !paused && workspace === "3d" ? <div className="re-viewport__hint">WASD mover · Espaço pular · Shift correr · Arraste para olhar</div> : null}
               {playing ? <div className="re-viewport__badge"><i />{paused ? "Pausado" : "Executando"}</div> : null}
               <div className="re-viewport__stats">
                 <span><b>{stats?.fps ?? 0}</b> FPS</span>
@@ -1061,12 +1119,28 @@ export function Studio({ project, onExit, onNewProject, onThumbnail }: StudioPro
           <span>{tool === "select" ? "Selecionar" : tool === "translate" ? "Mover" : tool === "rotate" ? "Girar" : "Escalar"}</span>
           <span className="re-statusbar__sep" />
           <span>{selection?.kind === "node" ? selection.name : selection?.kind === "asset" ? selection.name : "Nada selecionado"}</span>
+          <span className="re-statusbar__sep" />
+          <span className={`re-statusbar__save is-${saveState.status}`} title={saveState.error ?? "Estado do salvamento"}>
+            {saveState.status === "saving"
+              ? "Salvando…"
+              : saveState.status === "error"
+                ? "Falha ao salvar"
+                : saveState.status === "idle"
+                  ? "Editando"
+                  : `Salvo${saveState.at ? ` ${new Date(saveState.at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}` : ""}`}
+          </span>
+          {collab.session ? (
+            <button type="button" className="re-statusbar__collab" onClick={() => setCollabOpen(true)} title="Abrir colaboração">
+              <i className={`is-${collab.status}`} />
+              {collab.session.members.filter((member) => member.online).length}/{collab.session.members.length} online
+            </button>
+          ) : null}
         </div>
         <div className="re-statusbar__right">
           <span>{stats?.fps ?? 0} FPS</span>
           <span>{stats?.cpuMs ?? 0} ms</span>
-          <span>{rendererName}</span>
-          <span className="re-statusbar__version">Real Engine 2.0</span>
+          <span title={rendererInfo ? `${rendererInfo.vendor} · ${rendererInfo.version}` : "WebGL 2"}>{rendererName}</span>
+          <span className="re-statusbar__version">Pixel Engine 2.0</span>
         </div>
       </footer>
 
@@ -1074,11 +1148,11 @@ export function Studio({ project, onExit, onNewProject, onThumbnail }: StudioPro
 
       {dialog ? (
         <div className="re-modal-scrim" onClick={() => setDialog(null)}>
-          <div className={`re-dialog${dialog === "settings" ? " re-dialog--wide" : ""}`} onClick={(event) => event.stopPropagation()}>
+          <div className={`re-dialog${dialog === "settings" || dialog === "mcp" ? " re-dialog--wide" : ""}`} onClick={(event) => event.stopPropagation()}>
             <header className="re-dialog__head">
               <div>
-                <span className="re-eyebrow">{dialog === "settings" ? "Projeto" : dialog === "scenes" ? "Cenas" : "Editor"}</span>
-                <h2>{dialog === "shortcuts" ? "Atalhos" : dialog === "about" ? "Sobre o Real Engine" : dialog === "scenes" ? "Gerenciar cenas" : "Configurações do projeto"}</h2>
+                <span className="re-eyebrow">{dialog === "settings" ? "Projeto" : dialog === "scenes" ? "Cenas" : dialog === "mcp" ? "Integrações" : "Editor"}</span>
+                <h2>{dialog === "shortcuts" ? "Atalhos" : dialog === "about" ? "Sobre o Pixel Engine" : dialog === "scenes" ? "Gerenciar cenas" : dialog === "recovery" ? "Recuperar alterações" : dialog === "mcp" ? "Servidores MCP" : "Configurações do projeto"}</h2>
               </div>
               <button type="button" className="re-icon-btn" onClick={() => setDialog(null)} aria-label="Fechar"><IconClose size={16} /></button>
             </header>
@@ -1095,14 +1169,39 @@ export function Studio({ project, onExit, onNewProject, onThumbnail }: StudioPro
                     ["Espaço", "Executar ou pausar"],
                     ["F", "Focar seleção"],
                     ["F5", "Executar cena"],
+                    ["W A S D", "Mover o jogador (no play)"],
+                    ["Espaço", "Pular (no play)"],
+                    ["Shift", "Correr (no play)"],
+                    ["Arrastar mouse", "Olhar ao redor (no play)"],
                     ["Ctrl + S", "Salvar projeto"],
-                  ].map(([keys, description]) => <div key={keys} className="re-shortcut"><kbd>{keys}</kbd><span>{description}</span></div>)}
+                  ].map(([keys, description]) => <div key={`${keys}-${description}`} className="re-shortcut"><kbd>{keys}</kbd><span>{description}</span></div>)}
                 </div>
               ) : dialog === "about" ? (
                 <div className="re-about-dialog">
                   <p>Engine 2D e 3D com cenas reais, grafo de nós, materiais PBR/Toon/Unlit/Shader, texturas, luzes e sombras, física cannon-es/planck, terreno esculpível, animação por keyframes, câmeras, scripts e biblioteca única de recursos.</p>
                   <div className="re-about-dialog__meta"><span>Versão 2.0</span><span>{rendererName}</span><span>Three.js r187</span><span>React 19</span></div>
                 </div>
+              ) : dialog === "recovery" ? (
+                <div className="re-recovery">
+                  <p className="re-recovery__lead">O editor guarda versões automáticas a cada minuto e em cada salvamento manual. Restaurar substitui o estado atual.</p>
+                  {snapshots.length === 0 ? (
+                    <p className="re-recovery__empty">Nenhuma versão salva ainda. Faça uma edição ou salve o projeto.</p>
+                  ) : (
+                    <ul className="re-recovery__list">
+                      {snapshots.map((snapshot) => (
+                        <li key={snapshot.id}>
+                          <div>
+                            <strong>{new Date(snapshot.savedAt).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" })}</strong>
+                            <span>{snapshot.sceneName} · {snapshot.nodes} nós</span>
+                          </div>
+                          <button type="button" className="re-btn" onClick={() => void restoreSnapshot(snapshot.id)}>Restaurar</button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              ) : dialog === "mcp" ? (
+                <McpPanel projectId={project.id} />
               ) : dialog === "settings" ? (
                 <ProjectSettingsDialog engine={engine()} scene={sceneSettings} render={renderSettings} cover={coverPreview} onRefresh={refresh} onImportSkybox={() => skyboxInputRef.current?.click()} onCaptureCover={() => { const data = engine()?.captureThumbnail(); if (data) { setCoverPreview(data); onThumbnail?.(data); notify("Capa atualizada"); } }} onClose={() => setDialog(null)} />
               ) : (
@@ -1126,10 +1225,32 @@ export function Studio({ project, onExit, onNewProject, onThumbnail }: StudioPro
         />
       ) : null}
 
+      <CollabPanel
+        open={collabOpen}
+        onClose={() => setCollabOpen(false)}
+        session={collab.session}
+        status={collab.status}
+        role={collab.role}
+        error={collab.error}
+        chat={collab.chat}
+        busy={collab.busy}
+        profileName={collab.profileName}
+        onProfileName={collab.setProfileName}
+        onStart={() => void collab.start()}
+        onStop={() => void collab.stop()}
+        onKick={(id) => void collab.kick(id)}
+        onRole={(id, next) => void collab.changeRole(id, next)}
+        onTransfer={(id) => void collab.transfer(id)}
+        onChat={collab.sendChat}
+        onClearError={collab.clearError}
+      />
+
+      {exportOpen ? <ExportDialog project={engine()?.getProjectData() ?? null} onClose={() => setExportOpen(false)} /> : null}
+
       {toast ? <div className="re-toast" role="status"><IconBolt size={14} />{toast}</div> : null}
 
       <div className="re-studio__watermark" aria-hidden="true">
-        <IconBug size={11} /> <span>Real Engine 2 · Studio</span>
+        <IconBug size={11} /> <span>Pixel Engine 2 · Studio</span>
       </div>
     </div>
   );

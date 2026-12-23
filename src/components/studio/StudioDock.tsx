@@ -4,7 +4,6 @@ import type { AnimationClip, LogEntry, PhysicsInfo, SceneSettings } from "../../
 import type { AssetFolderView, StatsView, StudioSelection } from "./viewTypes";
 import { FileExplorer } from "./FileExplorer";
 import { AnimationStudio } from "./AnimationStudio";
-import { SceneManagerPanel } from "./SceneManagerPanel";
 import { PluginsPanel } from "./PluginsPanel";
 import { UI_RESOURCES } from "../../engine/pro/uiResources";
 import { TerrainPanel } from "../../next/TerrainPanel";
@@ -25,11 +24,10 @@ import {
   IconTrash,
 } from "../icons";
 
-export type DockTab = "arquivos" | "cenas" | "plugins" | "materiais" | "console" | "depurador" | "animacao" | "shader" | "scripts" | "fisica" | "2d" | "terreno";
+export type DockTab = "arquivos" | "plugins" | "materiais" | "console" | "depurador" | "animacao" | "shader" | "scripts" | "fisica" | "2d" | "terreno";
 
 const TABS: Array<{ id: DockTab; label: string }> = [
   { id: "arquivos", label: "Explorador" },
-  { id: "cenas", label: "Cenas" },
   { id: "plugins", label: "Plugins" },
   { id: "animacao", label: "Animação" },
   { id: "2d", label: "Recursos 2D" },
@@ -189,7 +187,6 @@ export function StudioDock({
 
   const renderPanel = (id: DockTab) => {
     if (id === "arquivos") return <FileExplorer engine={engine} onRefresh={onRefresh} onNotify={onNotify} onModelFiles={(files) => onModelFiles?.(files)} onOpenAnimation={() => openPanel("animacao")} />;
-    if (id === "cenas") return <SceneManagerPanel engine={engine} onRefresh={onRefresh} onNotify={onNotify} />;
     if (id === "plugins") return <PluginsPanel engine={engine} onRefresh={onRefresh} onNotify={onNotify} />;
     if (id === "materiais") return <FileExplorer engine={engine} initialKind="materials" onRefresh={onRefresh} onNotify={onNotify} onModelFiles={(files) => onModelFiles?.(files)} onOpenAnimation={() => openPanel("animacao")} />;
     if (id === "animacao") return <AnimationStudio engine={engine} clips={animations} selection={selection} onRefresh={onRefresh} onNotify={onNotify} />;
