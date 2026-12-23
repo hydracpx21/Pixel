@@ -66,7 +66,7 @@ export function AppUpdateBanner() {
             APK {sizeLabel(update.apkSize)}
           </a>
         ) : null}
-        <button type="button" className="re-btn re-btn--primary" onClick={() => applyAppUpdate(update)}>
+        <button type="button" className="re-btn re-btn--primary" onClick={() => { void applyAppUpdate(update); }}>
           {android && update.apkUrl ? "Baixar e instalar" : "Atualizar agora"}
         </button>
         {!update.force ? <button type="button" className="re-update__later" onClick={dismiss}>Depois</button> : null}
