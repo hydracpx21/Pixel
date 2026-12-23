@@ -863,6 +863,11 @@
   box-shadow: 0 -20px 60px rgba(0, 0, 0, 0.45);
 }
 
+.re-studio.is-compact .studio-dock--closed {
+  height: 33px !important;
+  box-shadow: none;
+}
+
 
 /* ------------------------------------------------------------ collaboration */
 .re-collab-trigger {
